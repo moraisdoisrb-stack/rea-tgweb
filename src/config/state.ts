@@ -9,17 +9,11 @@ import type {ShortcutKey as PasscodeLockShortcutKey} from '@components/sidebarLe
 import {IS_MOBILE} from '@environment/userAgent';
 import getTimeFormat from '@helpers/getTimeFormat';
 import App from '@config/app';
-import {getAccentPresetsForBase} from '@config/themePresets';
 import {ColoredBrushType} from '@components/mediaEditor/context';
 import {FontKey} from '@components/mediaEditor/types';
 import type {BotConnectionReview} from '@appManagers/appBusinessManager';
 import type {UnconfirmedAuthorization} from '@appManagers/appAccountManager';
 import type {ContactsSortMode} from '@appManagers/utils/users/sortContacts';
-
-// Factory tinted ("Dark") collapses onto the first base-color preset (blue) so the accent picker
-// can omit a separate "default" swatch — resetting to factory now reaches the same state the user
-// gets by tapping the blue circle.
-const TINTED_DEFAULT_PRESET = getAccentPresetsForBase('baseThemeTinted')[0];
 
 const STATE_VERSION = App.version;
 const BUILD = App.build;
@@ -330,8 +324,8 @@ export const DEFAULT_THEME: Theme = {
     _: 'themeSettings',
     pFlags: {},
     base_theme: {_: 'baseThemeClassic'},
-    accent_color: 0x3390ec,
-    message_colors: [0x5CA853],
+    accent_color: 0xa855f7,
+    message_colors: [0xa855f7, 0xec4899],
     wallpaper: {
       _: 'wallPaper',
       pFlags: {
@@ -356,8 +350,8 @@ export const DEFAULT_THEME: Theme = {
     _: 'themeSettings',
     pFlags: {},
     base_theme: {_: 'baseThemeNight'},
-    accent_color: 0x8774E1,
-    message_colors: [0x8774E1],
+    accent_color: 0xa855f7,
+    message_colors: [0xa855f7, 0xec4899],
     wallpaper: {
       _: 'wallPaper',
       pFlags: {
@@ -372,11 +366,11 @@ export const DEFAULT_THEME: Theme = {
       settings: {
         _: 'wallPaperSettings',
         pFlags: {},
-        intensity: -50,
-        background_color: 0xfec496,
-        second_background_color: 0xdd6cb9,
-        third_background_color: 0x962fbf,
-        fourth_background_color: 0x4f5bd5
+        intensity: -40,
+        background_color: 0x0a0714,
+        second_background_color: 0x120e24,
+        third_background_color: 0x1a1530,
+        fourth_background_color: 0x241e3f
       }
     }
   }, {
@@ -389,8 +383,8 @@ export const DEFAULT_THEME: Theme = {
     //   case .blue: return (.variant7, 40, [0x1e3557, 0x182036, 0x1c4352, 0x16263a])
     // accent + bubble gradient come from the blue base-color preset so factory state matches what
     // the accent picker offers as its first swatch (the "default" swatch is hidden on tinted).
-    accent_color: TINTED_DEFAULT_PRESET.accent_color,
-    message_colors: TINTED_DEFAULT_PRESET.message_colors,
+    accent_color: 0xa855f7,
+    message_colors: [0xa855f7, 0xec4899],
     wallpaper: {
       _: 'wallPaper',
       pFlags: {
@@ -419,8 +413,8 @@ export const DEFAULT_THEME: Theme = {
     _: 'themeSettings',
     pFlags: {},
     base_theme: {_: 'baseThemeDay'},
-    accent_color: 0x2D7ED5,
-    message_colors: [0x2D7ED5],
+    accent_color: 0xa855f7,
+    message_colors: [0xa855f7, 0xec4899],
     wallpaper: {
       _: 'wallPaper',
       pFlags: {
@@ -523,7 +517,7 @@ export const SETTINGS_INIT: StateSettings = {
     makeDefaultAppTheme('tinted'),
     makeDefaultAppTheme('light')
   ],
-  theme: 'system',
+  theme: 'night',
   increaseContrast: false,
   lastThemeNames: {
     dark: 'night',

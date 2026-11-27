@@ -13,7 +13,7 @@ const useHttp = process.argv[4] !== 'https';
 const publicFolderName = thirdTour ? 'public3' : 'public';
 const serveDist = process.argv.includes('--dist');
 const indexFolderName = serveDist ? 'dist' : publicFolderName;
-const port = forcePort ? +forcePort : (thirdTour ? 8443 : 80);
+const port = forcePort ? +forcePort : (process.env.PORT ? +process.env.PORT : (thirdTour ? 8443 : 80));
 
 app.set('etag', false);
 app.use((req, res, next) => {

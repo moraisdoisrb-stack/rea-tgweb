@@ -1,6 +1,6 @@
 {
-    "name": "Telegram Web",
-    "short_name": "Telegram Web",
+    "name": "Nexo",
+    "short_name": "Nexo",
     "id": "/k/",
     "start_url": "./",
     "scope": "./",
@@ -14,7 +14,7 @@
             "origin": "https://telegram.me"
         }
     ],
-    "description": "Telegram is a cloud-based mobile and desktop messaging app with a focus on security and speed.",
+    "description": "Nexo — cliente de mensagens para a central de atendimento.",
     "icons": [
         {
             "src": "assets/img/android-chrome-36x36.png?v=jw3mK7G9Ry",
@@ -81,8 +81,8 @@
             }]
         }
     },
-    "theme_color": "#fffffe",
-    "background_color": "#ffffff",
+    "theme_color": "#0a0714",
+    "background_color": "#0a0714",
     "display": "standalone",
     "gcm_sender_id": "122867383838"
 }

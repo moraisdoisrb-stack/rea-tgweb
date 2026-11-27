@@ -124,14 +124,14 @@ const colorMap: {
   }
 } = {
   day: {
-    'primary-color': '#3390ec',
-    'message-out-primary-color': '#5CA853',
+    'primary-color': '#a855f7',
+    'message-out-primary-color': '#a855f7',
     'message-background-color': '#ffffff',
     'surface-color': '#ffffff',
     'danger-color': '#df3f40',
     'primary-text-color': '#000000',
     'secondary-text-color': '#707579',
-    'saved-color': '#359AD4',
+    'saved-color': '#a855f7',
     'green-color': '#70b768',
     // SCSS-side defaults migrated from base.scss :root
     'background-color': '#f4f4f5',
@@ -142,21 +142,22 @@ const colorMap: {
     ...PAID_REACTION_OUTSIDE_DAY_COLORS
   },
   night: {
-    'primary-color': '#8774E1',
-    'message-out-primary-color': '#8774E1',
-    'message-background-color': '#212121',
-    'surface-color': '#212121',
+    // Nexo brand palette (CRM tailwind.config): ink/panel/raised/line + accent purple.
+    'primary-color': '#a855f7',
+    'message-out-primary-color': '#a855f7',
+    'message-background-color': '#1a1530',
+    'surface-color': '#120e24',
     'danger-color': '#ff595a',
-    'primary-text-color': '#ffffff',
-    'secondary-text-color': '#aaaaaa',
-    'saved-color': '#8774E1',
-    'green-color': '#5CC85E',
+    'primary-text-color': '#f5f3ff',
+    'secondary-text-color': '#9d97b5',
+    'saved-color': '#a855f7',
+    'green-color': '#17a85b',
     // SCSS-side defaults migrated from base.scss .night
-    'background-color': '#181818',
-    'body-background-color': '#181818',
-    'border-color': '#0f0f0f',
-    'secondary-color': '#707579',
-    'input-search-background-color': '#181818',
+    'background-color': '#0a0714',
+    'body-background-color': '#0a0714',
+    'border-color': '#241e3f',
+    'secondary-color': '#6b6484',
+    'input-search-background-color': '#120e24',
     'reaction-paid-outside-background-color': '#D3720A33',
     'reaction-paid-outside-color': '#FFD738',
     'reaction-paid-outside-chosen-background-color': '#D3720A'
@@ -165,16 +166,15 @@ const colorMap: {
     // base colors ported from Telegram-Android darkblue.attheme (Dark Blue / Tinted)
     // mapping: surface ← windowBackgroundWhite, message-bg ← chat_inBubble, primary-text ← windowBackgroundWhiteBlackText,
     // secondary-text ← windowBackgroundWhiteGrayText, green ← windowBackgroundWhiteGreenText2.
-    // Accent #3685FA — Theme.java::loadDefaultThemes(): Dark Blue's "home" ThemeAccent ID 0
-    // (sortAccents puts isHome first, isHome for Dark Blue = id 0; that accent is at array index 8 of Dark Blue's accentColor[]).
-    'primary-color': '#3685FA',
-    'message-out-primary-color': '#3685FA',
+    // Nexo accent overrides Telegram's Dark Blue home accent.
+    'primary-color': '#a855f7',
+    'message-out-primary-color': '#a855f7',
     'message-background-color': '#232E3B',
     'surface-color': '#1D2733',
     'danger-color': '#FF595A',
     'primary-text-color': '#FFFFFF',
     'secondary-text-color': '#7D8B99',
-    'saved-color': '#3685FA',
+    'saved-color': '#a855f7',
     'green-color': '#61D36B',
     // background / body-bg ← windowBackgroundGray, border ← divider (alpha-stripped),
     // input-search-bg ← chat_messagePanelBackground
@@ -191,14 +191,14 @@ const colorMap: {
     // base colors ported from Telegram-Android day.attheme (Android's "Day" / baseThemeDay)
     // Distinct from tweb's existing `day` theme (which maps to baseThemeClassic with green outgoing bubbles)
     // primary ← chat_outBubble (#2D7ED5 — signature Day blue, replaces day's green out-message).
-    'primary-color': '#2D7ED5',
-    'message-out-primary-color': '#2D7ED5',
+    'primary-color': '#a855f7',
+    'message-out-primary-color': '#a855f7',
     'message-background-color': '#F0F0F0', // chat_inBubble — light gray (vs day's pure white)
     'surface-color': '#FFFFFF',
     'danger-color': '#DF3F40',
     'primary-text-color': '#333333', // windowBackgroundWhiteBlackText
     'secondary-text-color': '#8C8E91', // windowBackgroundWhiteGrayText
-    'saved-color': '#2D7ED5',
+    'saved-color': '#a855f7',
     'green-color': '#04AC35', // windowBackgroundWhiteGreenText2
     'background-color': '#F4F4F5',
     'body-background-color': '#FFFFFF',
