@@ -4,6 +4,14 @@ Base: `https://github.com/morethanwords/tweb` (GPL-3.0), HEAD `4cef169` — mesm
 `TelegramOrg/Telegram-web-k`. Este diretório é a SPA do cliente Telegram; o CRM (Hot-CRM/Nexo) fica
 em repositório separado e nunca é importado aqui.
 
+## Repositório e branch
+
+- Fork público: `https://github.com/moraisdoisrb-stack/rea-tgweb` (fork de `morethanwords/tweb`).
+- `rea/nexo` = versão Nexo publicada (deploy sai desta branch). `master` = upstream puro.
+- Aviso de mudanças e link de código-fonte: `NOTICE`; log de patches: `REA_PATCHES.md`.
+- Neste clone local: `origin` = upstream `morethanwords/tweb`, `fork` = `moraisdoisrb-stack/rea-tgweb`.
+  Num clone novo do fork, inverter: `origin` = fork, `upstream` = morethanwords.
+
 ## Regras
 
 1. `upstream` = `https://github.com/morethanwords/tweb.git`. Não editar arquivos sem registrar a
@@ -18,17 +26,16 @@ em repositório separado e nunca é importado aqui.
 ## Sincronizar com upstream
 
 ```bash
-git remote add upstream https://github.com/morethanwords/tweb.git   # uma vez
-git fetch upstream
-git checkout -b sync-upstream
-git rebase upstream/master        # ou merge, decidir por release
+git fetch origin                                # neste clone, origin = morethanwords/tweb
+git checkout rea/nexo
+git merge origin/master                         # sem reescrever histórico: nunca force push
 npx -y pnpm@11.16.0 install --frozen-lockfile
 node scss-types.js && npx -y pnpm@11.16.0 exec vite build
-# reaplicar patches listados em REA_PATCHES.md e rodar build de novo
+git push fork rea/nexo
 ```
 
-Se o rebase quebrar em muitos arquivos, preferir patch por assunto (tema, branding, bridge) para
-conflitar isoladamente.
+Se o merge quebrar em muitos arquivos, preferir patch por assunto (tema, branding, bridge) para
+conflitar isoladamente. Nunca alterar `master` — ele espelha o upstream.
 
 ## Pontos de patch previstos (F3)
 

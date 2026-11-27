@@ -2,6 +2,9 @@
 
 O cliente roda em **origem separada** do CRM (`https://hot-agent.up.railway.app`).
 
+Repositório: `https://github.com/moraisdoisrb-stack/rea-tgweb`
+Branch de deploy: **`rea/nexo`** (`master` é o upstream puro — não deployar dela).
+
 ## Modelo de arquivos (importante)
 
 O build do Vite gera `dist/` **sem** copiar `public/` (`copyPublicDir: false`).
@@ -22,17 +25,18 @@ Sem `PORT`, cai em 80 (ou aceita `node server.js <x> <porta> --dist`).
 
 ## Serviço 2 — cliente Nexo (novo)
 
-1. Railway → projeto do CRM → **New → GitHub Repo** → `rea-tgweb` (fork público).
-2. Build command:
-   `npx -y pnpm@11.16.0 install --frozen-lockfile && node scss-types.js && npx -y pnpm@11.16.0 exec vite build`
-3. Start command: `node server.js --dist`
-4. Variáveis do serviço (**build-time**, entram no bundle):
+1. Railway → projeto do CRM → **New → GitHub Repo** → `moraisdoisrb-stack/rea-tgweb`,
+   branch `rea/nexo`.
+2. Build/start: o repo já traz `railway.json` e `.nvmrc` (Node 22.18) com
+   build `npx -y pnpm@11.16.0 install --frozen-lockfile && node scss-types.js && npx -y pnpm@11.16.0 exec vite build`
+   e start `node server.js --dist` — não precisa preencher nada à mão.
+3. Variáveis do serviço (**build-time**, entram no bundle):
    - `VITE_API_ID` — valor de my.telegram.org
    - `VITE_API_HASH` — idem (nunca commitar no repo)
    - demais `VITE_*` iguais ao `.env.local`
-5. Domínio: Railway gera `nexo-<projeto>.up.railway.app`; não dá para criar subdomínio
+4. Domínio: Railway gera `nexo-<projeto>.up.railway.app`; não dá para criar subdomínio
    de `up.railway.app`. Para `tg.seudominio.com` use domínio próprio apontando ao serviço.
-6. HTTPS é obrigatório (Shared Worker, Service Worker e WebCrypto só funcionam em
+5. HTTPS é obrigatório (Shared Worker, Service Worker e WebCrypto só funcionam em
    contexto seguro) — o Railway já fornece TLS.
 
 ## Verificação pós-deploy

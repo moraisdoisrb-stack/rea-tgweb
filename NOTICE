@@ -1,0 +1,21 @@
+# NOTICE — fork Nexo do Telegram Web K
+
+Este repositório é um fork de https://github.com/morethanwords/tweb
+(Telegram Web K, GPL-3.0-only). O código-fonte completo, com todas as
+modificações, está disponível em:
+
+  https://github.com/moraisdoisrb-stack/rea-tgweb/tree/rea/nexo
+
+A branch publicada é `rea/nexo`. A branch `master` permanece igual ao
+upstream e serve de base para sincronização.
+
+## Modificações relativas ao upstream
+
+Listadas em `REA_PATCHES.md` (nome/marca "Nexo", ícones, tema night da paleta
+Nexo, logo da tela de login, leitura de `PORT` no `server.js` e o link de
+código-fonte acima). Nenhuma modificação de protocolo MTProto.
+
+## Licença
+
+Todo o código continua sob GPL-3.0-only (ver `LICENSE`). Marcas e elementos
+visuais "Nexo" não são cobertos pela licença do upstream.

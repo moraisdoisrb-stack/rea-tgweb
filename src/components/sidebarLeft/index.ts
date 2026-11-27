@@ -2014,7 +2014,9 @@ export default appSidebarLeft;
 
 function getVersionLink() {
   const btnMenuFooter = document.createElement('a');
-  btnMenuFooter.href = 'https://github.com/morethanwords/tweb/blob/master/CHANGELOG.md';
+  // GPL-3.0: the served build must point at its Corresponding Source
+  btnMenuFooter.href = 'https://github.com/moraisdoisrb-stack/rea-tgweb/tree/rea/nexo';
+  btnMenuFooter.title = 'Source code (GPL-3.0)';
   setBlankToAnchor(btnMenuFooter);
   btnMenuFooter.classList.add('btn-menu-footer');
   btnMenuFooter.addEventListener(CLICK_EVENT_NAME, (e) => {

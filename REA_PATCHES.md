@@ -20,6 +20,13 @@ Formato: arquivo — o que muda — por quê. Atualizar a cada commit `rea:`.
 - `server.js` — porta lida de `PORT` quando não há argumento (Railway injeta `PORT`;
   sem isso o processo escutava 80). Start: `node server.js --dist`.
 
+## GPL-3.0 (F3)
+
+- `NOTICE` (novo) — declara o fork, a branch publicada e lista as modificações.
+- `src/components/sidebarLeft/index.ts` — o link de versão no menu passa a apontar
+  para o código-fonte (`rea/nexo`, `title="Source code (GPL-3.0)"`) em vez do
+  CHANGELOG do upstream; a build servida oferece a Corresponding Source.
+
 ## Tema Nexo (F3)
 
 - `src/helpers/themeController.ts` — `colorMap`: tema `night` inteiro na paleta Nexo
