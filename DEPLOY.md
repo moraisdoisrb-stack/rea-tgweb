@@ -34,11 +34,26 @@ Sem `PORT`, cai em 80 (ou aceita `node server.js <x> <porta> --dist`).
    - `VITE_API_ID` — valor de my.telegram.org
    - `VITE_API_HASH` — idem (nunca commitar no repo)
    - `VITE_VERSION`, `VITE_VERSION_FULL`, `VITE_BUILD`, `VITE_LANG_PACK_VERSION` — iguais ao `.env.local`
+   - `VITE_REA_CRM_URL` — URL pública do CRM (padrão `https://hot-agent.up.railway.app`);
+     o painel Nexo chama `/api/rea/*` nela
    - `NIXPACKS_NODE_VERSION=22.18.0` — garante Node compatível com `engines` no build
 4. Domínio: Railway gera `nexo-<projeto>.up.railway.app`; não dá para criar subdomínio
    de `up.railway.app`. Para `tg.seudominio.com` use domínio próprio apontando ao serviço.
 5. HTTPS é obrigatório (Shared Worker, Service Worker e WebCrypto só funcionam em
    contexto seguro) — o Railway já fornece TLS.
+
+## SSO do painel (F4)
+
+No serviço do **CRM** (não neste), configure:
+
+- `REA_TG_URL` — URL pública deste cliente, ex.: `https://nexo-xxxx.up.railway.app`
+  (é a origem liberada no CORS e o destino do botão "Telegram" na sidebar)
+- `REA_SSO_SECRET` — `openssl rand -base64 32` (nunca reutilizar `APP_SECRET`)
+
+Fluxo: sidebar do Nexo → `/api/rea/sso/open` (exige login do CRM) → redireciona
+para `REA_TG_URL?rea=<ticket>`; o cliente troca o ticket por um token de 8 h e
+mostra o botão flutuante "N" com as abas Lead / IA / Pagamentos. Sem as duas
+variáveis o botão "Telegram" não aparece.
 
 ## Verificação pós-deploy
 
@@ -47,4 +62,7 @@ Sem `PORT`, cai em 80 (ou aceita `node server.js <x> <porta> --dist`).
 - DevTools → Network sem 404; `site.webmanifest` e `/assets/img/*` em 200.
 - Login por QR com a conta piloto; em Telegram → Dispositivos a sessão aparece como
   **Nexo**.
+- Após abrir pelo botão "Telegram" do CRM: botão flutuante **N** aparece; abrir uma
+  conversa direta mostra o lead; "Assumir conversa" muda o modo para humano também
+  no Inbox do CRM.
 - A IA continua na sessão GramJS do worker (sessão separada; Telegram permite até ~10).
