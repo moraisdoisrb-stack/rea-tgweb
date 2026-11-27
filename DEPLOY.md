@@ -33,7 +33,8 @@ Sem `PORT`, cai em 80 (ou aceita `node server.js <x> <porta> --dist`).
 3. Variáveis do serviço (**build-time**, entram no bundle):
    - `VITE_API_ID` — valor de my.telegram.org
    - `VITE_API_HASH` — idem (nunca commitar no repo)
-   - demais `VITE_*` iguais ao `.env.local`
+   - `VITE_VERSION`, `VITE_VERSION_FULL`, `VITE_BUILD`, `VITE_LANG_PACK_VERSION` — iguais ao `.env.local`
+   - `NIXPACKS_NODE_VERSION=22.18.0` — garante Node compatível com `engines` no build
 4. Domínio: Railway gera `nexo-<projeto>.up.railway.app`; não dá para criar subdomínio
    de `up.railway.app`. Para `tg.seudominio.com` use domínio próprio apontando ao serviço.
 5. HTTPS é obrigatório (Shared Worker, Service Worker e WebCrypto só funcionam em
