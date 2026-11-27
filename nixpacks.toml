@@ -1,0 +1,13 @@
+# Nixpacks: bypass corepack (its pnpm 11 shim crashes on Node 22.19 with
+# ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING). npx runs pnpm directly.
+[phases.setup]
+nixPkgs = ["nodejs_22"]
+
+[phases.install]
+cmds = ["npx -y pnpm@11.16.0 install --frozen-lockfile"]
+
+[phases.build]
+cmds = ["node scss-types.js", "npx -y pnpm@11.16.0 exec vite build"]
+
+[start]
+cmd = "node server.js --dist"

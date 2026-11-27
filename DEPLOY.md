@@ -27,9 +27,9 @@ Sem `PORT`, cai em 80 (ou aceita `node server.js <x> <porta> --dist`).
 
 1. Railway → projeto do CRM → **New → GitHub Repo** → `moraisdoisrb-stack/rea-tgweb`,
    branch `rea/nexo`.
-2. Build/start: o repo já traz `railway.json` e `.nvmrc` (Node 22.18) com
-   build `npx -y pnpm@11.16.0 install --frozen-lockfile && node scss-types.js && npx -y pnpm@11.16.0 exec vite build`
-   e start `node server.js --dist` — não precisa preencher nada à mão.
+2. Build/start vêm do repo: `nixpacks.toml` (fases explicitamente, com `npx pnpm` para
+   driblar o bug do corepack/pnpm 11 no Node 22.19) + `railway.json` (start
+   `node server.js --dist`). Não precisa preencher comandos à mão.
 3. Variáveis do serviço (**build-time**, entram no bundle):
    - `VITE_API_ID` — valor de my.telegram.org
    - `VITE_API_HASH` — idem (nunca commitar no repo)
