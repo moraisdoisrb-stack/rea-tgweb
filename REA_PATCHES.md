@@ -161,6 +161,21 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - `src/rea/bridge.ts` — novos `markLeadPaid`, `loadAgentPanel`, `saveAgentConfig`; `sendPpv` aceita
   `unlockButtonText`/`noPayment`.
 
+## QR de nova conta sem redirecionamento prematuro (F12, 2026-11-29)
+
+- `src/rea/index.ts` — a raiz com contas conhecidas volta a abrir o QR de **nova** conta, mas agora com uma
+  intenção explícita (`connectRequested`):
+  - enquanto o QR está aberto (ou prestes a montar) a URL **não** é fixada — era o
+    `settleUrl` para `/@conta-antiga` que fechava o QR em menos de 2 s;
+  - `openConnectFlow` espera o app subir e insiste (até 8 tentativas, 3 s cada) até `#auth-pages`
+    aparecer, cobrindo o item "Adicionar conta" que volta sem montar;
+  - watchdog de 45 s: sem QR e sem intenção, nada fica preso;
+  - X/Esc/Voltar fecham o overlay sem mexer na URL (a intenção termina no próximo laço);
+  - só `account_switched` (o QR conectou) registra a conta nova no CRM (`registerAccount`, até 20 slots)
+    e, só depois, fixa a URL em `/@username` da conta nova.
+- Compatível com o multi-conta nativo do tweb: cada conexão é um slot novo (`addAccount`), sem tocar
+  nas sessões existentes.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

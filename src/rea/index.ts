@@ -119,17 +119,39 @@ async function tryRegisterAccount(): Promise<void> {
   }
 }
 
+/** O QR de nova conta está (ou vai) abrir: a URL fica na raiz até ele sair sozinho. */
+let connectRequested = false;
+let connectOverlayMounted = false;
+let connectWatchdog: number | undefined;
+
+function authPagesOpen(): boolean {
+  return !!document.getElementById('auth-pages');
+}
+
+function endConnectIntent(): void {
+  connectRequested = false;
+  connectOverlayMounted = false;
+  window.clearTimeout(connectWatchdog);
+  connectWatchdog = undefined;
+}
+
 /**
  * Fixa a URL da conta ativa em /@username e anota o mapa username→slot.
  * Roda no login, na troca de conta e periodicamente enquanto o app está aberto.
- * Com o QR de login aberto na raiz nada é fixado: a URL fica na raiz e o
- * overlay só fecha quando a conta nova de fato conecta (ou o usuário cancela).
+ * Com as telas de login abertas nada é fixado: trocar a URL para /@conta-antiga
+ * aqui era o "redirecionamento prematuro" que fechava o QR de conexão.
  */
 async function settleActiveAccount(): Promise<void> {
   if (!getSession()) return;
-  if (openedLoginOverlay) {
-    if (document.getElementById('auth-pages')) return;
-    openedLoginOverlay = false;
+  if (authPagesOpen()) {
+    connectOverlayMounted = true;
+    return;
+  }
+  if (connectRequested) {
+    // O QR ainda nem montou: não mexe na URL nem cancela a conexão.
+    if (!connectOverlayMounted) return;
+    // Montou e sumiu: o usuário fechou (X, Esc, voltar). A intenção termina aqui.
+    endConnectIntent();
   }
   const myId = appImManager.myId;
   if (!myId) return;
@@ -157,9 +179,12 @@ function watchAccountRegistration(): void {
     void tryRegisterAccount();
   }, 3000);
   rootScope.addEventListener('account_switched', () => {
-    // a conta nova conectou: o overlay já cumpriu o papel, fixa a URL dela
-    openedLoginOverlay = false;
-    void settleActiveAccount();
+    // A conta nova conectou: registra no CRM e só então fixa a URL da conta nova.
+    endConnectIntent();
+    void (async () => {
+      await tryRegisterAccount();
+      await settleActiveAccount();
+    })();
   });
 }
 
@@ -171,27 +196,73 @@ async function hadKnownAccounts(): Promise<boolean> {
   return !!first?.userId;
 }
 
-/** Abre as telas de login (QR) de uma nova conta como o item nativo "Adicionar conta". */
-async function openAddAccountFlow(): Promise<void> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** Espera o app terminar de subir para o item nativo "Adicionar conta" existir. */
+async function waitForSidebarAdd(): Promise<{ addAccount: () => Promise<void> } | null> {
   for (let attempt = 0; attempt < 90; attempt++) {
     const sidebar = MOUNT_CLASS_TO?.appSidebarLeft as
       | { addAccount?: () => Promise<void> }
       | undefined;
     if (appImManager.myId && typeof sidebar?.addAccount === 'function') {
-      try {
-        await sidebar.addAccount();
-      } catch (cause) {
-        console.warn('[rea] login de nova conta não abriu', cause);
-      }
-      return;
+      return sidebar as { addAccount: () => Promise<void> };
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 500));
+    await sleep(500);
   }
-  console.warn('[rea] app não ficou pronto para abrir o login de nova conta');
+  return null;
 }
 
-/** A raiz abriu o QR de login: some quando a conta logada assume a URL /@username. */
-let openedLoginOverlay = false;
+async function waitForAuthPages(ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (authPagesOpen()) return true;
+    await sleep(150);
+  }
+  return authPagesOpen();
+}
+
+/**
+ * Abre o QR de uma nova conta e insiste até ele aparecer: o item nativo
+ * "Adicionar conta" pode voltar sem abrir (troca de conta em andamento), então
+ * tentamos de novo. A URL não é fixada enquanto a intenção de conectar durar.
+ */
+async function openConnectFlow(): Promise<void> {
+  connectRequested = true;
+  connectOverlayMounted = false;
+  window.clearTimeout(connectWatchdog);
+  connectWatchdog = window.setTimeout(() => {
+    if (!authPagesOpen()) endConnectIntent();
+  }, 45_000);
+
+  const sidebar = await waitForSidebarAdd();
+  if (!sidebar) {
+    console.warn('[rea] app não ficou pronto para abrir o login de nova conta');
+    endConnectIntent();
+    return;
+  }
+
+  for (let attempt = 0; attempt < 8 && connectRequested; attempt++) {
+    if (authPagesOpen()) {
+      connectOverlayMounted = true;
+      return;
+    }
+    try {
+      await sidebar.addAccount();
+    } catch (cause) {
+      console.warn('[rea] login de nova conta não abriu', cause);
+    }
+    if (await waitForAuthPages(3000)) {
+      connectOverlayMounted = true;
+      return;
+    }
+    await sleep(700);
+  }
+
+  console.warn('[rea] o QR de nova conta não abriu');
+  endConnectIntent();
+}
 
 async function boot(): Promise<void> {
   const params = new URL(window.location.href).searchParams;
@@ -208,8 +279,7 @@ async function boot(): Promise<void> {
   // novo slot sobre o app; num navegador vazio a própria página já mostra o
   // login. /@username e ?account=N são aberturas de uma conta existente.
   if (!currentPathSlug() && !params.get('account') && (await hadKnownAccounts())) {
-    openedLoginOverlay = true;
-    void openAddAccountFlow();
+    void openConnectFlow();
   }
 
   mountPanel();
