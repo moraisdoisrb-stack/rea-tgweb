@@ -619,6 +619,43 @@
   }
 }
 
+// Painel aberto: reserva a faixa da direita exatamente como a coluna nativa
+// (body.is-right-column-shown) — a conversa recentraliza no espaço que sobra
+// e a largura de leitura acompanha, em vez de ficar por baixo do painel.
+// Fora da faixa docked (<926px) a coluna nativa também sobrepõe; abaixo de
+// 900px o painel é tela cheia (regra seguinte).
+@media (min-width: 926px) {
+  body.rea-panel-open:not(.is-right-column-shown) {
+    --chat-width: min(
+      calc(100vw - var(--left-column-width, 0px) - var(--right-column-width, 360px) - 3 * var(--page-chats-padding, 16px)),
+      696px
+    );
+    --chat-input-max-width: var(--chat-width);
+
+    #column-center {
+      transform: translateX(calc((var(--folders-sidebar-offset, 0px) + var(--left-column-width, 0px) - var(--right-column-width, 360px)) / 2 * var(--reflect, 1)));
+    }
+  }
+}
+
+// Mídia remota que falha (URL expirada, rede) vira espaço neutro — nunca o
+// ícone de imagem quebrada. O avatar cai para as iniciais (panel.ts).
+.rea-panel img.is-broken {
+  display: none;
+}
+
+.rea-media-item.is-broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  &::after {
+    content: 'sem prévia';
+    font-size: 10px;
+    color: var(--secondary-text-color, #9d97b5);
+  }
+}
+
 @media (max-width: 900px) {
   .rea-panel {
     inset: 0;

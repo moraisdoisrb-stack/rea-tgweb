@@ -116,8 +116,6 @@ export const CRM_URL = (
   (import.meta.env.VITE_REA_CRM_URL as string | undefined) || 'https://hot-agent.up.railway.app'
 ).replace(/\/+$/, '');
 
-export const LOGO_URL = `${CRM_URL}/nexo-fingerprint.svg`;
-
 let session: ReaSession | null = null;
 
 function readStored(): ReaSession | null {

@@ -1,6 +1,5 @@
 import {
   CRM_URL,
-  LOGO_URL,
   clearSession,
   getSession,
   loadFan,
@@ -12,6 +11,7 @@ import {
   setMode,
   type ReaFan,
 } from './bridge';
+import logoUrl from './nexo-fingerprint.svg';
 import './panel.scss';
 
 export type ReaPeerInfo = { name: string; username: string | null; photoUrl: string | null };
@@ -164,7 +164,7 @@ function profileCard(): string {
   const name = state.info?.name ?? lead?.displayName ?? 'Contato';
   const username = state.info?.username ? `@${state.info.username}` : 'sem username público';
   const avatar = state.info?.photoUrl
-    ? `<img src="${esc(state.info.photoUrl)}" alt="">`
+    ? `<img src="${esc(state.info.photoUrl)}" alt="" data-fallback="${esc(initials(name))}">`
     : initials(name);
   return `
     <div class="rea-section rea-profile">
@@ -519,6 +519,7 @@ function render(): void {
   if (!panel) return;
   panel.classList.toggle('is-open', state.open);
   launcher?.classList.toggle('is-open', state.open);
+  document.body.classList.toggle('rea-panel-open', state.open);
   renderTabs();
   const identity = panel.querySelector('.rea-identity');
   if (identity) {
@@ -784,7 +785,7 @@ export function mountPanel(): void {
   panel.className = 'rea-panel';
   panel.innerHTML = `
     <header class="rea-head">
-      <img src="${LOGO_URL}" alt="Nexo" draggable="false">
+      <img src="${logoUrl}" alt="Nexo" draggable="false">
       <h2>Fan Insights</h2>
       <span class="rea-identity"></span>
       <button type="button" class="rea-icon-btn" data-action="refresh" aria-label="Atualizar">⟳</button>
@@ -798,12 +799,27 @@ export function mountPanel(): void {
   launcher.type = 'button';
   launcher.className = 'rea-launcher';
   launcher.setAttribute('aria-label', 'Abrir Fan Insights');
-  launcher.innerHTML = `<img src="${LOGO_URL}" alt="Nexo" draggable="false">`;
+  launcher.innerHTML = `<img src="${logoUrl}" alt="Nexo" draggable="false">`;
 
   document.body.append(panel, launcher);
 
   content = panel.querySelector('.rea-content');
   tabsHost = panel.querySelector('.rea-tabs');
+
+  // Mídia remota pode falhar (URL assinada expirada, rede): nada de ícone de
+  // imagem quebrada. Avatar cai para as iniciais; o resto some no CSS.
+  panel.addEventListener('error', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    target.classList.add('is-broken');
+    const avatar = target.closest<HTMLElement>('.rea-avatar');
+    if (avatar) {
+      const fallback = target.dataset.fallback ?? '';
+      target.remove();
+      avatar.textContent = fallback;
+    }
+    target.closest<HTMLElement>('.rea-media-item, .rea-preview button')?.classList.add('is-broken');
+  }, true);
 
   launcher.addEventListener('click', () => {
     state.open = true;

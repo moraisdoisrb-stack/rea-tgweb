@@ -86,6 +86,22 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   workspace, mas não leva a sessão MTProto ao worker — envio/recebimento do CRM continua
   dependendo das contas conectadas pelo worker.
 
+## Layout e mídia do painel (F7, 2026-11-28)
+
+- `src/rea/panel.scss` — com o painel aberto, `body.rea-panel-open` reproduz o
+  comportamento da coluna direita nativa acima de 926 px (`body.is-right-column-shown`):
+  `#column-center` recentraliza no espaço restante e `--chat-width`/`--chat-input-max-width`
+  são reajustados para a conversa não ficar por baixo do painel. Ao fechar, volta ao normal.
+  Imagem com erro ganha `.is-broken` (some; mídia mostra "sem prévia"; avatar cai para iniciais).
+- `index.html` + `public/index.html` — CSP libera `https:` em `img-src`/`media-src`
+  (estava `'self' data: blob:`, o que bloqueava toda miniatura vinda do CRM e o logo).
+- `src/rea/nexo-fingerprint.svg` (novo) — logo embutido no bundle (`import ... from './nexo-fingerprint.svg'`,
+  inlinado como data URI). O painel não depende mais de `${CRM_URL}/nexo-fingerprint.svg`,
+  que responde 404 no CRM publicado.
+- `src/rea/panel.ts` — `document.body.classList.toggle('rea-panel-open', state.open)`;
+  listener de `error` (captura) troca a imagem quebrada pelo fallback; `LOGO_URL` removido de
+  `bridge.ts`.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.
