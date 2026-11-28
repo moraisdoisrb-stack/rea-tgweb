@@ -190,6 +190,14 @@ function watchAccountRegistration(): void {
   }, 3000);
   rootScope.addEventListener('account_switched', () => {
     // A conta nova conectou: registra no CRM e só então fixa a URL da conta nova.
+    // Se a troca cair no recarregamento, o boot não reabre o QR que acabou de conectar.
+    if (connectRequested) {
+      try {
+        window.sessionStorage.setItem('rea.just-connected', String(Date.now()));
+      } catch {
+        // sem storage: o pior caso é o QR abrir de novo no recarregamento
+      }
+    }
     endConnectIntent();
     void (async () => {
       await tryRegisterAccount();
@@ -294,7 +302,15 @@ async function boot(): Promise<void> {
   // novo slot sobre o app; num navegador vazio a própria página já mostra o
   // login. /@username e ?account=N são aberturas de uma conta existente.
   rootIsQrOnly = !currentPathSlug() && !params.get('account');
-  if (rootIsQrOnly && (await hadKnownAccounts())) {
+  let justConnected = false;
+  try {
+    const at = Number(window.sessionStorage.getItem('rea.just-connected'));
+    if (at && Date.now() - at < 60_000) justConnected = true;
+    window.sessionStorage.removeItem('rea.just-connected');
+  } catch {
+    justConnected = false;
+  }
+  if (rootIsQrOnly && !justConnected && (await hadKnownAccounts())) {
     void openConnectFlow();
   }
 
