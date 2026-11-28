@@ -1,4 +1,6 @@
+import apiManagerProxy from '@lib/apiManagerProxy';
 import { CURRENT_ACCOUNT_QUERY_PARAM, MAX_ACCOUNTS } from '@lib/accounts/constants';
+import { setCurrentAccount } from '@lib/accounts/getCurrentAccount';
 import type { ActiveAccountNumber } from '@lib/accounts/types';
 
 /**
@@ -71,12 +73,23 @@ export function recordSlug(slug: string, slot: ActiveAccountNumber, userId: stri
 /**
  * Roda no import (antes do boot do app): `/@username` vira a query de conta.
  * O caminho fica; slug desconhecido neste navegador volta para a raiz (login).
+ *
+ * A conta é fixada aqui também (`setCurrentAccount`): o proxy do app lê a conta
+ * da URL durante a sua própria inicialização, que acontece antes deste módulo
+ * (o fork importa o appImManager primeiro). Sem esta fixação o cache ficava na
+ * conta 1 e toda aba `/@slug` abria ela — as abas de contas diferentes caíam
+ * todas na mesma conta.
  */
 export function applyAccountPathToBoot(): void {
   const slug = currentPathSlug();
   if (!slug) return;
   const url = new URL(window.location.href);
   const entry = readMap()[slug];
+  const slot = entry?.slot ?? 1;
+  setCurrentAccount(slot);
+  // O estado da aba (usado pelo worker e pelas outras abas) já foi montado com
+  // a conta 1 antes deste módulo: corrige aqui para não anunciar conta errada.
+  apiManagerProxy.getTabState().accountNumber = slot;
   if (!entry) {
     url.pathname = '/';
   } else if (entry.slot === 1) {

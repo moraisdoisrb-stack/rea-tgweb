@@ -192,6 +192,18 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - O CRM passa o `conn` no `/api/rea/sso/open`, aceita `{connect}` na troca de sessão, expõe
   `/api/rea/sso/link` e o botão **Copiar link** no Inboxes.
 
+## Uma conta por aba de verdade (F15, 2026-11-29)
+
+- `src/rea/accountUrl.ts` — a URL `/@slug` era traduzida em `?account=N` tarde demais: o
+  `apiManagerProxy` lê a conta da URL na própria inicialização de módulo (o fork importa o
+  `appImManager` antes), que acontece antes de `applyAccountPathToBoot()`. O cache de
+  `getCurrentAccount()` ficava na conta 1, e qualquer aba `/@conta-2` abria a conta 1 — duas abas
+  de contas diferentes caíam na mesma conta. Agora `applyAccountPathToBoot()` fixa a conta do
+  slot do slug (`setCurrentAccount`) e corrige o `accountNumber` do estado da aba antes do boot.
+- O mapa `nexo.account-urls.v1` (slug → slot) não muda; o CRM continua abrindo `/@username`
+  com `?rea=&conn=`. Cada aba passa a viver na sua conta; abrir todas em paralelo é permitido e
+  nenhuma aba encerra ou troca a conta de outra.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.
