@@ -144,6 +144,23 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - `src/rea/bridge.ts` — `reaFetch` aborta em 30 s (upload do PPV: 120 s) e mostra a causa, em vez de deixar o
   botão esperando para sempre.
 
+## Painel: Criar PPV e Agente IA (F11, 2026-11-28)
+
+- Abas novas no quadro direito: **Criar PPV** e **Agente IA** (com 6 abas, a faixa rola na horizontal).
+- Criar PPV (`src/rea/panel.ts`) replica a mídia paga do CRM: fotos do PC (1–20) ou mídia paga existente,
+  título, tag, preço + moeda, legenda e botão de desbloqueio com liga/desliga e texto próprio. Desligado, a
+  prévia sai sem botão (`noPayment`); os dados de pagamento vão depois pelo chat.
+- **Lead pagou — liberar mídia** chama `POST /api/rea/panel/paid`: confirma a cobrança pendente
+  (`confirmManualPayment`), roda os hooks de conversão e entrega as fotos sem desfoque (`deliverPaidOffer`).
+  Pago, o cartão mostra “Pago ✓”. O CRM também expõe `POST /api/rea/panel/ppv-upload` com
+  `tag`/`unlockButtonText`/`noPayment` e `PATCH /api/rea/panel/ppv` com `unlockButtonText`/`noPayment`.
+- Agente IA (`src/rea/panel.ts`) edita o mesmo agente do CRM: instruções, modelo, palavra de ativação,
+  handoff, temperatura, máx. tokens, início automático em conversas novas, liga/desliga do agente e atraso
+  de resposta do workspace (10–120 s) via `GET/PATCH /api/rea/panel/agent`. Sem `agent:manage`, a aba
+  explica a permissão em vez de esconder o botão.
+- `src/rea/bridge.ts` — novos `markLeadPaid`, `loadAgentPanel`, `saveAgentConfig`; `sendPpv` aceita
+  `unlockButtonText`/`noPayment`.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.
