@@ -2,13 +2,18 @@ import {
   CRM_URL,
   clearSession,
   getSession,
+  loadAgentPanel,
   loadFan,
+  markLeadPaid,
+  saveAgentConfig,
   saveLead,
   sendMessage,
   sendPaymentLink,
   sendPpv,
   sendPpvUpload,
   setMode,
+  type ReaAgentPanel,
+  type ReaAgentPatch,
   type ReaFan,
 } from './bridge';
 import logoUrl from './nexo-fingerprint.svg';
@@ -16,8 +21,21 @@ import './panel.scss';
 
 export type ReaPeerInfo = { name: string; username: string | null; photoUrl: string | null };
 
-type Tab = 'info' | 'automation' | 'sales' | 'media';
-type ModalKind = 'ppv' | 'link' | null;
+type Tab = 'info' | 'ppv' | 'automation' | 'sales' | 'agent' | 'media';
+type ModalKind = 'link' | null;
+
+type AgentDraft = {
+  id: string;
+  systemPrompt: string;
+  model: string;
+  activationKeyword: string;
+  handoffKeywords: string;
+  temperature: string;
+  maxOutputTokens: string;
+  startAiOnNewConversation: boolean;
+  enabled: boolean;
+  aiReplyDelaySeconds: string;
+};
 
 type PanelState = {
   open: boolean;
@@ -33,12 +51,19 @@ type PanelState = {
   ppvSource: 'catalog' | 'upload';
   ppvMediaId: string | null;
   ppvFiles: File[];
+  ppvTitle: string;
+  ppvTag: string;
   ppvPrice: string;
   ppvCurrency: string;
   ppvMethodId: string;
   ppvCaption: string;
+  ppvButtonOn: boolean;
+  ppvButtonText: string;
   linkTarget: string;
   linkNote: string;
+  agentPanel: ReaAgentPanel | null;
+  agentDraft: AgentDraft | null;
+  agentLoading: boolean;
 };
 
 const state: PanelState = {
@@ -55,12 +80,19 @@ const state: PanelState = {
   ppvSource: 'catalog',
   ppvMediaId: null,
   ppvFiles: [],
+  ppvTitle: '',
+  ppvTag: '',
   ppvPrice: '',
   ppvCurrency: 'MXN',
   ppvMethodId: '',
   ppvCaption: '',
+  ppvButtonOn: true,
+  ppvButtonText: '',
   linkTarget: '',
   linkNote: '',
+  agentPanel: null,
+  agentDraft: null,
+  agentLoading: false,
 };
 
 const CURRENCIES = ['USD', 'MXN', 'COP', 'BRL', 'EUR', 'ARS', 'CLP', 'PEN'];
@@ -146,8 +178,10 @@ function conversation() {
 
 const TABS: [Tab, string][] = [
   ['info', 'Info'],
-  ['automation', 'Automação'],
+  ['ppv', 'Criar PPV'],
   ['sales', 'Vendas'],
+  ['agent', 'Agente IA'],
+  ['automation', 'Automação'],
   ['media', 'Mídia'],
 ];
 
@@ -312,7 +346,10 @@ function renderSales(): string {
       <div class="rea-metric"><strong>${insights ? String(insights.purchases) : '—'}</strong><span>PPVs comprados</span></div>
     </div>
     <div class="rea-section">
-      <button type="button" class="rea-btn is-primary is-block" data-action="open:ppv" ${canSendPaid ? '' : 'disabled'}>+ Criar PPV agora</button>
+      <button type="button" class="rea-btn is-primary is-block" data-action="tab:ppv" ${canSendPaid ? '' : 'disabled'}>+ Criar PPV agora</button>
+      <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="ppv:paid" ${canSendPaid && conversation()?.paymentStatus !== 'paid' ? '' : 'disabled'}>
+        ${conversation()?.paymentStatus === 'paid' ? 'Lead já pagou ✓' : 'Lead pagou — liberar mídia'}
+      </button>
       <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="open:link" ${canSendPaid ? '' : 'disabled'}>Gerar link de pagamento</button>
     </div>
     <div class="rea-section">
@@ -363,9 +400,14 @@ function renderMedia(): string {
     </div>`;
 }
 
-function renderPpvModal(): string {
+function renderPpvTab(): string {
+  const canSendPaid = state.fan?.permissions?.canSendPaid ?? false;
+  if (!canSendPaid) {
+    return '<p class="rea-empty">Seu perfil não tem permissão para enviar conteúdo pago.</p>';
+  }
   const paid = state.fan?.media?.paid ?? [];
   const methods = state.fan?.methods ?? [];
+  const paymentStatus = conversation()?.paymentStatus ?? null;
   const gallery =
     state.ppvSource === 'catalog'
       ? paid.length
@@ -391,40 +433,185 @@ function renderPpvModal(): string {
         `<option value="${esc(method.id)}"${state.ppvMethodId === method.id ? ' selected' : ''}>${esc(method.name)} (${esc(method.currency)})</option>`,
     )
     .join('');
-  return `
-    <div class="rea-modal">
-      <div class="rea-modal-card">
-        <div class="rea-modal-head">
-          <strong>Criar PPV agora</strong>
-          <button type="button" class="rea-icon-btn" data-action="close:modal" aria-label="Fechar">✕</button>
-        </div>
-        <div class="rea-actions" style="margin-bottom:10px">
-          <button type="button" class="rea-btn${state.ppvSource === 'catalog' ? ' is-primary' : ''}" data-action="ppv:source:catalog">Mídia do CRM</button>
-          <button type="button" class="rea-btn${state.ppvSource === 'upload' ? ' is-primary' : ''}" data-action="ppv:source:upload">Do PC</button>
-        </div>
-        ${gallery}
-        <div class="rea-field">
-          <label for="rea-ppv-price">Preço</label>
-          <div class="rea-row">
-            <input id="rea-ppv-price" type="text" inputmode="decimal" data-field="ppv-price" value="${esc(state.ppvPrice)}" placeholder="99,00" style="flex:1">
-            <select data-field="ppv-currency" style="width:96px">${currencyOptions}</select>
-          </div>
-        </div>
-        <div class="rea-field">
-          <label for="rea-ppv-caption">Legenda</label>
-          <textarea id="rea-ppv-caption" data-field="ppv-caption" placeholder="Texto que acompanha a prévia">${esc(state.ppvCaption)}</textarea>
-        </div>
-        <div class="rea-field">
-          <label for="rea-ppv-method">Forma de pagamento</label>
-          <select id="rea-ppv-method" data-field="ppv-method">
-            <option value=""${state.ppvMethodId ? '' : ' selected'}>Padrão da mídia</option>
-            ${methodOptions}
-          </select>
-        </div>
-        <button type="button" class="rea-btn is-primary is-block" style="margin-top:12px" data-action="ppv:submit" ${state.busy ? 'disabled' : ''}>
-          ${state.busy ? 'Enviando…' : 'Enviar PPV'}
-        </button>
+  const paymentBlock = state.ppvButtonOn
+    ? `
+      <div class="rea-field">
+        <label for="rea-ppv-method">Forma de pagamento</label>
+        <select id="rea-ppv-method" data-field="ppv-method">
+          <option value=""${state.ppvMethodId ? '' : ' selected'}>Padrão da mídia</option>
+          ${methodOptions}
+        </select>
       </div>
+      <div class="rea-field">
+        <label for="rea-ppv-button-text">Texto do botão</label>
+        <input id="rea-ppv-button-text" type="text" maxlength="64" data-field="ppv-button-text" value="${esc(state.ppvButtonText)}" placeholder="Desbloquear agora">
+      </div>`
+    : '<p class="rea-empty">Sem botão de pagamento: a prévia sai só com a legenda. Envie os dados de pagamento depois.</p>';
+  const paidAction =
+    paymentStatus === 'paid'
+      ? '<span class="rea-badge is-green">Pago ✓ — mídia já liberada</span>'
+      : `<button type="button" class="rea-btn is-primary is-block" data-action="ppv:paid" ${state.busy ? 'disabled' : ''}>
+          ${state.busy ? 'Confirmando…' : 'Lead pagou — liberar mídia'}
+        </button>
+        <p class="rea-empty">Confirma o pagamento pendente e envia as fotos sem desfoque.</p>`;
+  return `
+    <div class="rea-section">
+      <div class="rea-actions" style="margin-bottom:10px">
+        <button type="button" class="rea-btn${state.ppvSource === 'catalog' ? ' is-primary' : ''}" data-action="ppv:source:catalog">Mídia do CRM</button>
+        <button type="button" class="rea-btn${state.ppvSource === 'upload' ? ' is-primary' : ''}" data-action="ppv:source:upload">Do PC</button>
+      </div>
+      ${gallery}
+      <div class="rea-field">
+        <label for="rea-ppv-title">Título</label>
+        <input id="rea-ppv-title" type="text" maxlength="120" data-field="ppv-title" value="${esc(state.ppvTitle)}" placeholder="${state.ppvSource === 'upload' ? 'ex.: pack exclusivo' : 'padrão da mídia'}">
+      </div>
+      ${
+        state.ppvSource === 'upload'
+          ? `<div class="rea-field">
+              <label for="rea-ppv-tag">Tag na biblioteca</label>
+              <input id="rea-ppv-tag" type="text" maxlength="24" data-field="ppv-tag" value="${esc(state.ppvTag)}" placeholder="rea">
+            </div>`
+          : ''
+      }
+      <div class="rea-field">
+        <label for="rea-ppv-price">Preço</label>
+        <div class="rea-row">
+          <input id="rea-ppv-price" type="text" inputmode="decimal" data-field="ppv-price" value="${esc(state.ppvPrice)}" placeholder="99,00" style="flex:1">
+          <select data-field="ppv-currency" style="width:96px">${currencyOptions}</select>
+        </div>
+      </div>
+      <div class="rea-field">
+        <label for="rea-ppv-caption">Mensagem antes da prévia</label>
+        <textarea id="rea-ppv-caption" data-field="ppv-caption" placeholder="Texto que acompanha a prévia">${esc(state.ppvCaption)}</textarea>
+      </div>
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>Botão de desbloqueio</strong>
+          <span>${state.ppvButtonOn ? 'Botão de pagamento incluído na prévia' : 'Prévia sai sem botão'}</span>
+        </div>
+        <button type="button" class="rea-switch${state.ppvButtonOn ? ' is-on' : ''}" data-action="ppv:button:toggle" aria-label="Alternar botão"></button>
+      </div>
+      ${paymentBlock}
+      <button type="button" class="rea-btn is-primary is-block" style="margin-top:12px" data-action="ppv:submit" ${state.busy ? 'disabled' : ''}>
+        ${state.busy ? 'Enviando…' : 'Criar e enviar PPV'}
+      </button>
+    </div>
+    <div class="rea-section">
+      <h3 class="rea-section-title">Pagamento do lead</h3>
+      ${paidAction}
+    </div>`;
+}
+
+function seedAgentDraft(panelData: ReaAgentPanel, agentId?: string | null, keepDelay = false): void {
+  const agent =
+    panelData.agents.find((item) => item.id === agentId) ??
+    panelData.agents.find((item) => item.id === state.agentDraft?.id) ??
+    panelData.agents[0];
+  if (!agent) {
+    state.agentDraft = null;
+    return;
+  }
+  const previousDelay = state.agentDraft?.aiReplyDelaySeconds;
+  state.agentDraft = {
+    id: agent.id,
+    systemPrompt: agent.systemPrompt,
+    model: agent.model ?? '',
+    activationKeyword: agent.activationKeyword ?? '',
+    handoffKeywords: agent.handoffKeywords.join(', '),
+    temperature: String(agent.temperature),
+    maxOutputTokens: String(agent.maxOutputTokens),
+    startAiOnNewConversation: agent.startAiOnNewConversation,
+    enabled: agent.enabled,
+    aiReplyDelaySeconds:
+      keepDelay && previousDelay ? previousDelay : String(panelData.aiReplyDelaySeconds),
+  };
+}
+
+function renderAgentTab(): string {
+  if (state.agentLoading && !state.agentPanel) {
+    return '<p class="rea-empty">Carregando agente de IA…</p>';
+  }
+  const panelData = state.agentPanel;
+  if (!panelData) {
+    return `
+      <p class="rea-empty">Não foi possível carregar o agente.</p>
+      <button type="button" class="rea-btn" data-action="agent:reload">Tentar de novo</button>`;
+  }
+  if (!panelData.canManage) {
+    return '<p class="rea-empty">Seu perfil não pode editar o agente de IA. Peça a um administrador do Nexo.</p>';
+  }
+  const draft = state.agentDraft;
+  if (!draft) {
+    return '<p class="rea-empty">Nenhum agente cadastrado no workspace. Crie um em Agentes no CRM.</p>';
+  }
+  const agentOptions = panelData.agents
+    .map(
+      (agent) =>
+        `<option value="${esc(agent.id)}"${draft.id === agent.id ? ' selected' : ''}>${esc(agent.name)}${agent.enabled ? '' : ' (desligado)'}</option>`,
+    )
+    .join('');
+  const iaActive = conversation()?.mode === 'ai';
+  return `
+    <div class="rea-section">
+      <div class="rea-field">
+        <label for="rea-agent-pick">Agente</label>
+        <select id="rea-agent-pick" data-field="agent-pick">${agentOptions}</select>
+      </div>
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>Agente ativo</strong>
+          <span>${draft.enabled ? 'Responde conforme as instruções abaixo' : 'Desligado: não responde sozinho'}</span>
+        </div>
+        <button type="button" class="rea-switch${draft.enabled ? ' is-on' : ''}" data-action="agent:toggle:enabled" aria-label="Alternar agente"></button>
+      </div>
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>IA nesta conversa</strong>
+          <span>${iaActive ? 'IA_ATIVA — responde sozinha' : 'HUMAN_ACTIVE — equipe no controle'}</span>
+        </div>
+        <button type="button" class="rea-switch${iaActive ? ' is-on' : ''}" data-action="toggle:ai" aria-label="Alternar IA" ${state.busy ? 'disabled' : ''}></button>
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-prompt">Instruções do agente</label>
+        <textarea id="rea-agent-prompt" data-field="agent-prompt" rows="12">${esc(draft.systemPrompt)}</textarea>
+        <p class="rea-empty">${draft.systemPrompt.length}/6000 caracteres · mínimo 20</p>
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-model">Modelo</label>
+        <input id="rea-agent-model" type="text" maxlength="120" data-field="agent-model" value="${esc(draft.model)}" placeholder="padrão do workspace">
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-activation">Palavra de ativação</label>
+        <input id="rea-agent-activation" type="text" maxlength="40" data-field="agent-activation" value="${esc(draft.activationKeyword)}" placeholder="Hola agente">
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-handoff">Palavras de handoff</label>
+        <input id="rea-agent-handoff" type="text" data-field="agent-handoff" value="${esc(draft.handoffKeywords)}" placeholder="separadas por vírgula">
+        <p class="rea-empty">Quando o lead usa uma delas, a conversa passa para a equipe.</p>
+      </div>
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>Assumir conversas novas</strong>
+          <span>${draft.startAiOnNewConversation ? 'Liga a IA quando o lead chega' : 'IA só entra quando chamada'}</span>
+        </div>
+        <button type="button" class="rea-switch${draft.startAiOnNewConversation ? ' is-on' : ''}" data-action="agent:toggle:start" aria-label="Alternar início automático"></button>
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-delay">Atraso da resposta (10–120 s)</label>
+        <input id="rea-agent-delay" type="number" min="10" max="120" data-field="agent-delay" value="${esc(draft.aiReplyDelaySeconds)}">
+        <p class="rea-empty">Vale para todo o workspace.</p>
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-temperature">Temperatura (0–2)</label>
+        <input id="rea-agent-temperature" type="text" inputmode="decimal" data-field="agent-temperature" value="${esc(draft.temperature)}" placeholder="0.7">
+      </div>
+      <div class="rea-field">
+        <label for="rea-agent-max-tokens">Máx. tokens da resposta (40–4000)</label>
+        <input id="rea-agent-max-tokens" type="number" min="40" max="4000" data-field="agent-max-tokens" value="${esc(draft.maxOutputTokens)}" placeholder="500">
+      </div>
+      <button type="button" class="rea-btn is-primary is-block" data-action="agent:save" ${state.busy ? 'disabled' : ''}>
+        ${state.busy ? 'Salvando…' : 'Salvar agente'}
+      </button>
     </div>`;
 }
 
@@ -464,7 +651,6 @@ function renderLinkModal(): string {
 }
 
 function renderModal(): string {
-  if (state.modal === 'ppv') return renderPpvModal();
   if (state.modal === 'link') return renderLinkModal();
   return '';
 }
@@ -503,6 +689,9 @@ function renderBody(): void {
       <button type="button" class="rea-btn" data-action="refresh">Atualizar</button>`;
     return;
   }
+  if (state.tab === 'agent' && !state.agentPanel && !state.agentLoading) {
+    void loadAgent();
+  }
   const notice = state.notice ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.notice)}</p>` : '';
   const tabBody =
     state.tab === 'automation'
@@ -511,7 +700,11 @@ function renderBody(): void {
         ? renderSales()
         : state.tab === 'media'
           ? renderMedia()
-          : renderInfo();
+          : state.tab === 'ppv'
+            ? renderPpvTab()
+            : state.tab === 'agent'
+              ? renderAgentTab()
+              : renderInfo();
   content.innerHTML = notice + tabBody + renderModal();
 }
 
@@ -578,6 +771,16 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo): void {
   state.error = null;
   state.notice = null;
   state.modal = null;
+  state.ppvMediaId = null;
+  state.ppvFiles = [];
+  state.ppvTitle = '';
+  state.ppvTag = '';
+  state.ppvPrice = '';
+  state.ppvCaption = '';
+  state.ppvButtonText = '';
+  state.agentPanel = null;
+  state.agentDraft = null;
+  state.agentLoading = false;
   if (state.open) void refresh();
   else render();
 }
@@ -681,20 +884,9 @@ function openModal(kind: Exclude<ModalKind, null>): void {
   state.modal = kind;
   state.error = null;
   state.notice = null;
-  if (kind === 'ppv') {
-    const methods = state.fan?.methods ?? [];
-    state.ppvSource = state.fan?.media?.paid.length ? 'catalog' : 'upload';
-    state.ppvMediaId = null;
-    state.ppvFiles = [];
-    state.ppvPrice = '';
-    state.ppvCaption = '';
-    state.ppvMethodId = methods[0]?.id ?? '';
-    state.ppvCurrency = methods[0]?.currency ?? 'MXN';
-  } else {
-    const first = state.fan?.ppv?.items[0];
-    state.linkTarget = first ? `item:${first.id}` : state.fan?.ppv?.bundles[0] ? `bundle:${state.fan.ppv.bundles[0].id}` : '';
-    state.linkNote = '';
-  }
+  const first = state.fan?.ppv?.items[0];
+  state.linkTarget = first ? `item:${first.id}` : state.fan?.ppv?.bundles[0] ? `bundle:${state.fan.ppv.bundles[0].id}` : '';
+  state.linkNote = '';
   render();
 }
 
@@ -713,7 +905,10 @@ async function submitPpv(): Promise<void> {
     return;
   }
   const caption = state.ppvCaption.trim();
-  const methodId = state.ppvMethodId || undefined;
+  const title = state.ppvTitle.trim();
+  const buttonOn = state.ppvButtonOn;
+  const buttonText = state.ppvButtonText.trim();
+  const methodId = buttonOn ? state.ppvMethodId || undefined : undefined;
   const peerId = state.peerId;
   state.error = null;
   state.notice = null;
@@ -722,14 +917,17 @@ async function submitPpv(): Promise<void> {
     let label = '';
     if (state.ppvSource === 'upload') {
       if (!state.ppvFiles.length) throw new Error('Escolha as fotos do PPV no seu PC.');
-      if (!methodId) throw new Error('Escolha a forma de pagamento.');
       const form = new FormData();
       for (const file of state.ppvFiles) form.append('file', file);
       form.set('priceCents', String(priceCents));
       form.set('currency', state.ppvCurrency);
-      form.set('paymentMethodId', methodId);
+      if (methodId) form.set('paymentMethodId', methodId);
+      else if (buttonOn) throw new Error('Escolha a forma de pagamento do botão.');
+      if (!buttonOn) form.set('noPayment', 'true');
       if (caption) form.set('caption', caption);
-      form.set('title', state.ppvFiles[0]?.name?.replace(/\.[^.]+$/, '') || 'PPV');
+      if (title) form.set('title', title);
+      if (state.ppvTag.trim()) form.set('tag', state.ppvTag.trim());
+      if (buttonText) form.set('unlockButtonText', buttonText);
       const result = await sendPpvUpload(peerId, form);
       label = result.priceLabel;
     } else {
@@ -739,17 +937,110 @@ async function submitPpv(): Promise<void> {
         priceCents,
         currency: state.ppvCurrency,
         paymentMethodId: methodId,
+        productName: title || undefined,
+        unlockButtonText: buttonText || undefined,
+        noPayment: buttonOn ? undefined : true,
         ctaText: caption || undefined,
       });
       label = result.priceLabel;
     }
-    state.modal = null;
+    state.ppvMediaId = null;
+    state.ppvFiles = [];
+    state.ppvTitle = '';
+    state.ppvTag = '';
+    state.ppvPrice = '';
+    state.ppvCaption = '';
+    state.ppvButtonText = '';
     state.notice = `PPV enviado${label ? ` — ${label}` : ''}.`;
   } catch (error) {
     state.error = error instanceof Error ? error.message : 'Falha ao enviar o PPV';
   } finally {
     state.busy = false;
     await refresh();
+  }
+}
+
+async function confirmLeadPaid(): Promise<void> {
+  if (!state.peerId) return;
+  await mutate(async () => {
+    const result = await markLeadPaid(state.peerId!);
+    if (result.deliveryError) throw new Error(result.deliveryError);
+  }, 'Pagamento confirmado — mídia liberada sem desfoque.');
+}
+
+async function loadAgent(force = false): Promise<void> {
+  if (!state.peerId || (!force && state.agentPanel)) return;
+  state.agentLoading = true;
+  render();
+  try {
+    const data = await loadAgentPanel(state.peerId);
+    state.agentPanel = data;
+    seedAgentDraft(data, state.agentDraft?.id ?? null, true);
+    state.error = null;
+  } catch (error) {
+    state.agentPanel = null;
+    state.error = error instanceof Error ? error.message : 'Falha ao carregar o agente';
+  } finally {
+    state.agentLoading = false;
+    render();
+  }
+}
+
+async function saveAgent(): Promise<void> {
+  const draft = state.agentDraft;
+  if (!draft) return;
+  const delay = Number(draft.aiReplyDelaySeconds);
+  if (!Number.isInteger(delay) || delay < 10 || delay > 120) {
+    state.error = 'Atraso da resposta deve ser um inteiro entre 10 e 120 segundos.';
+    render();
+    return;
+  }
+  const temperature = Number(draft.temperature.replace(',', '.'));
+  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+    state.error = 'Temperatura deve estar entre 0 e 2.';
+    render();
+    return;
+  }
+  const maxOutputTokens = Number(draft.maxOutputTokens);
+  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 40 || maxOutputTokens > 4000) {
+    state.error = 'Máx. de tokens deve ser um inteiro entre 40 e 4000.';
+    render();
+    return;
+  }
+  const patch: ReaAgentPatch = {
+    systemPrompt: draft.systemPrompt.trim(),
+    model: draft.model.trim() || null,
+    activationKeyword: draft.activationKeyword.trim() || null,
+    handoffKeywords: draft.handoffKeywords
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, 20),
+    temperature,
+    maxOutputTokens,
+    startAiOnNewConversation: draft.startAiOnNewConversation,
+    enabled: draft.enabled,
+  };
+  state.error = null;
+  state.notice = null;
+  setBusy(true);
+  try {
+    const result = await saveAgentConfig({ agentId: draft.id, patch, aiReplyDelaySeconds: delay });
+    if (state.agentPanel && result.agent) {
+      const updated = result.agent;
+      state.agentPanel = {
+        ...state.agentPanel,
+        aiReplyDelaySeconds: result.aiReplyDelaySeconds,
+        agents: state.agentPanel.agents.map((agent) => (agent.id === updated.id ? updated : agent)),
+      };
+      seedAgentDraft(state.agentPanel, draft.id, true);
+    }
+    state.notice = 'Agente salvo.';
+  } catch (error) {
+    state.error = error instanceof Error ? error.message : 'Falha ao salvar o agente';
+  } finally {
+    state.busy = false;
+    render();
   }
 }
 
@@ -859,8 +1150,6 @@ export function mountPanel(): void {
       void takeOver('ai');
     } else if (action.startsWith('script:')) {
       void runScript(action.slice(7));
-    } else if (action === 'open:ppv') {
-      openModal('ppv');
     } else if (action === 'open:link') {
       openModal('link');
     } else if (action === 'close:modal') {
@@ -874,8 +1163,28 @@ export function mountPanel(): void {
     } else if (action.startsWith('ppv:pick:')) {
       state.ppvMediaId = action.slice(9);
       render();
+    } else if (action === 'ppv:button:toggle') {
+      state.ppvButtonOn = !state.ppvButtonOn;
+      render();
     } else if (action === 'ppv:submit') {
       void submitPpv();
+    } else if (action === 'ppv:paid') {
+      void confirmLeadPaid();
+    } else if (action === 'agent:reload') {
+      state.agentPanel = null;
+      void loadAgent(true);
+    } else if (action === 'agent:save') {
+      void saveAgent();
+    } else if (action === 'agent:toggle:enabled') {
+      if (state.agentDraft) {
+        state.agentDraft.enabled = !state.agentDraft.enabled;
+        render();
+      }
+    } else if (action === 'agent:toggle:start') {
+      if (state.agentDraft) {
+        state.agentDraft.startAiOnNewConversation = !state.agentDraft.startAiOnNewConversation;
+        render();
+      }
     } else if (action === 'link:submit') {
       void submitLink();
     } else if (action.startsWith('media:send:')) {
@@ -887,9 +1196,20 @@ export function mountPanel(): void {
     const field = (event.target as HTMLElement).getAttribute('data-field');
     if (!field) return;
     const value = inputValue(event.target);
+    const draft = state.agentDraft;
     if (field === 'ppv-price') state.ppvPrice = value;
     else if (field === 'ppv-caption') state.ppvCaption = value;
+    else if (field === 'ppv-title') state.ppvTitle = value;
+    else if (field === 'ppv-tag') state.ppvTag = value;
+    else if (field === 'ppv-button-text') state.ppvButtonText = value;
     else if (field === 'link-note') state.linkNote = value;
+    else if (draft && field === 'agent-prompt') draft.systemPrompt = value;
+    else if (draft && field === 'agent-model') draft.model = value;
+    else if (draft && field === 'agent-activation') draft.activationKeyword = value;
+    else if (draft && field === 'agent-handoff') draft.handoffKeywords = value;
+    else if (draft && field === 'agent-delay') draft.aiReplyDelaySeconds = value;
+    else if (draft && field === 'agent-temperature') draft.temperature = value;
+    else if (draft && field === 'agent-max-tokens') draft.maxOutputTokens = value;
   });
 
   panel.addEventListener('change', (event) => {
@@ -900,7 +1220,13 @@ export function mountPanel(): void {
     else if (field === 'ppv-currency') state.ppvCurrency = inputValue(element);
     else if (field === 'ppv-method') state.ppvMethodId = inputValue(element);
     else if (field === 'link-target') state.linkTarget = inputValue(element);
-    else if (field === 'ppv-files') {
+    else if (field === 'agent-pick') {
+      const picked = inputValue(element);
+      if (state.agentPanel) {
+        seedAgentDraft(state.agentPanel, picked, true);
+        render();
+      }
+    } else if (field === 'ppv-files') {
       const input = element as HTMLInputElement;
       state.ppvFiles = input.files ? Array.from(input.files) : [];
       render();

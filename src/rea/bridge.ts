@@ -91,6 +91,41 @@ export type ReaPpvOptions = {
   bundles: { id: string; title: string; priceCents: number; itemCount: number }[];
 };
 
+export type ReaAgentView = {
+  id: string;
+  name: string;
+  description: string | null;
+  model: string | null;
+  systemPrompt: string;
+  temperature: number;
+  maxOutputTokens: number;
+  persona: { tone: string; style: string; language: string; boundaries: string };
+  handoffKeywords: string[];
+  activationKeyword: string | null;
+  startAiOnNewConversation: boolean;
+  enabled: boolean;
+};
+
+export type ReaAgentPanel = {
+  agents: ReaAgentView[];
+  aiReplyDelaySeconds: number;
+  conversation: { id: string; mode: string; status: string; paymentStatus: string | null } | null;
+  canManage: boolean;
+};
+
+export type ReaAgentPatch = {
+  name?: string;
+  description?: string | null;
+  model?: string | null;
+  systemPrompt?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  handoffKeywords?: string[];
+  activationKeyword?: string | null;
+  startAiOnNewConversation?: boolean;
+  enabled?: boolean;
+};
+
 export type ReaFan = {
   lead: ReaLead | null;
   insights?: ReaInsights;
@@ -240,11 +275,38 @@ export function sendPpv(
     paymentMethodId?: string;
     ctaText?: string;
     productName?: string;
+    unlockButtonText?: string;
+    noPayment?: boolean;
   },
 ): Promise<{ offerId: string; priceLabel: string }> {
   return reaFetch('/api/rea/panel/ppv', {
     method: 'POST',
     body: JSON.stringify({ peerId, ...input }),
+  });
+}
+
+export function markLeadPaid(peerId: string): Promise<{
+  delivered?: number;
+  deliveryError?: string;
+}> {
+  return reaFetch('/api/rea/panel/paid', {
+    method: 'POST',
+    body: JSON.stringify({ peerId }),
+  });
+}
+
+export function loadAgentPanel(peerId: string): Promise<ReaAgentPanel> {
+  return reaFetch(`/api/rea/panel/agent?${peerQuery(peerId)}`);
+}
+
+export function saveAgentConfig(input: {
+  agentId?: string;
+  patch?: ReaAgentPatch;
+  aiReplyDelaySeconds?: number;
+}): Promise<{ agent: ReaAgentView | null; aiReplyDelaySeconds: number }> {
+  return reaFetch('/api/rea/panel/agent', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
   });
 }
 
