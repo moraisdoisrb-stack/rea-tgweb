@@ -1,6 +1,5 @@
 import appImManager from '@lib/appImManager';
 import { MOUNT_CLASS_TO } from '@config/debug';
-import { closeAddAccount } from '@lib/accounts/addAccount';
 import { getCurrentAccount } from '@lib/accounts/getCurrentAccount';
 import rootScope from '@lib/rootScope';
 import sessionStorage from '@lib/sessionStorage';
@@ -123,9 +122,15 @@ async function tryRegisterAccount(): Promise<void> {
 /**
  * Fixa a URL da conta ativa em /@username e anota o mapa username→slot.
  * Roda no login, na troca de conta e periodicamente enquanto o app está aberto.
+ * Com o QR de login aberto na raiz nada é fixado: a URL fica na raiz e o
+ * overlay só fecha quando a conta nova de fato conecta (ou o usuário cancela).
  */
 async function settleActiveAccount(): Promise<void> {
   if (!getSession()) return;
+  if (openedLoginOverlay) {
+    if (document.getElementById('auth-pages')) return;
+    openedLoginOverlay = false;
+  }
   const myId = appImManager.myId;
   if (!myId) return;
   try {
@@ -134,10 +139,6 @@ async function settleActiveAccount(): Promise<void> {
     const slug = slugFor(identity.username, String(myId));
     recordSlug(slug, getCurrentAccount(), String(myId));
     settleUrl(slug);
-    if (openedLoginOverlay && currentPathSlug()) {
-      openedLoginOverlay = false;
-      closeAddAccount();
-    }
   } catch (cause) {
     console.warn('[rea] URL da conta não fixada', cause);
   }
@@ -156,6 +157,8 @@ function watchAccountRegistration(): void {
     void tryRegisterAccount();
   }, 3000);
   rootScope.addEventListener('account_switched', () => {
+    // a conta nova conectou: o overlay já cumpriu o papel, fixa a URL dela
+    openedLoginOverlay = false;
     void settleActiveAccount();
   });
 }

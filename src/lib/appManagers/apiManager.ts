@@ -30,6 +30,7 @@ import tsNow from '@helpers/tsNow';
 import transportController from '@lib/mtproto/transports/controller';
 import MTTransport from '@lib/mtproto/transports/transport';
 import AccountController from '@lib/accounts/accountController';
+import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
 import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
@@ -401,7 +402,7 @@ export class ApiManager extends ApiManagerMethods {
   }
 
   public static async forceLogOutAll() {
-    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
+    const clearAllStoresPromises = Array.from({length: MAX_ACCOUNTS}, (_, idx) => (idx + 1) as ActiveAccountNumber)
     .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
 
     await Promise.all([

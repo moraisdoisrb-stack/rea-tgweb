@@ -12,6 +12,7 @@ import {LogTypes, logger} from '@lib/logger';
 import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import StateStorage from '@lib/stateStorage';
 import AccountController from '@lib/accounts/accountController';
+import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import getAuthKeyFingerprint from '@lib/accounts/authKeyFingerprint';
 import commonStateStorage from '@lib/commonStateStorage';
 import {TrueDcId} from '@types';
@@ -540,7 +541,7 @@ async function applyBuildVersionToStorage() {
 async function loadStateForAllAccounts() {
   if(TEST_MULTI_MIGRATION) {
     // * clear all storages to test migration
-    await Promise.all([1, 2, 3, 4].map(async(i) => {
+    await Promise.all(Array.from({length: MAX_ACCOUNTS}, (_, idx) => idx + 1).map(async(i) => {
       const storages = createStorages(i as ActiveAccountNumber);
       for(const key in storages) {
         await storages[key as keyof typeof storages].clear();
@@ -557,11 +558,8 @@ async function loadStateForAllAccounts() {
 
   let stateForFirstAccount: LoadStateResult;
 
-  const restPromise = Promise.all([
-    loadStateForAccount(2),
-    loadStateForAccount(3),
-    loadStateForAccount(4)
-  ]);
+  const restAccountNumbers = Array.from({length: MAX_ACCOUNTS - 1}, (_, idx) => (idx + 2) as ActiveAccountNumber);
+  const restPromise = Promise.all(restAccountNumbers.map(loadStateForAccount));
 
   if(!hasMultiAccount) {
     stateForFirstAccount = await loadOldState();
@@ -588,12 +586,12 @@ async function loadStateForAllAccounts() {
     console.log('loadStateForAllAccounts time', performance.now() - perf);
   }
 
-  return {
-    1: stateForFirstAccount,
-    2: rest[0],
-    3: rest[1],
-    4: rest[2]
-  };
+  const result = {1: stateForFirstAccount} as Record<ActiveAccountNumber, LoadStateResult>;
+  restAccountNumbers.forEach((accountNumber, idx) => {
+    result[accountNumber] = rest[idx];
+  });
+
+  return result;
 }
 
 let promise: ReturnType<typeof loadStateForAllAccounts>;

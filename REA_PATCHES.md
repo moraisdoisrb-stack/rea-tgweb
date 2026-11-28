@@ -120,8 +120,22 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - `server.js` — entrega `dist/index.html` para `/@slug` (SPA fallback), sem tocar estáticos.
 - `src/rea/panel.scss` — enquanto as telas de login/QR estão abertas (`body:has(#auth-pages)`),
   o launcher e o painel do Fan Insights ficam ocultos; voltam ao fechar.
-- Limite do cliente: até 3 contas sem Premium nessa build; ao chegar no teto o próprio tweb exibe
-  o aviso de limite.
+- Limite do cliente: até 20 contas por navegador (ver F10).
+
+## Login multi-conta (F10, 2026-11-28)
+
+- `src/lib/accounts/constants.ts` — o teto sobe para 20 contas (livre e premium).
+- `src/lib/accounts/types.d.ts` — `ActiveAccountNumber` passa a ser `number` (slot 1..`MAX_ACCOUNTS`).
+- `src/lib/accounts/accountController.ts` / `getValidatedAccount.ts` — slots e `?account=N` validados por
+  `MAX_ACCOUNTS` em vez do 4 fixo; a lista de slots é gerada a partir da constante.
+- `src/lib/sessionStorage.ts` — chaves `account1..account20` (tipo `` `account${number}` ``) e todas entram na
+  lista que o cofre de passcode cifra.
+- `src/lib/appManagers/appManagersManager.ts`, `apiManager.ts`, `apiManagerProxy.ts`,
+  `src/lib/appManagers/utils/state/loadState.ts` — gerenciadores, logout global, troca de estados entre abas e
+  carga de estado cobrem os 20 slots (o boot abre também os storages vazios dos slots não usados).
+- `src/rea/accountUrl.ts` — o mapa username→slot aceita os 20 slots.
+- `src/rea/index.ts` — o QR da raiz fica aberto até a conta conectar de fato: enquanto `#auth-pages` existe, o laço
+  das 3 s não fixa URL nem fecha o overlay; `account_switched` só então fixa `/@username` da conta nova.
 
 ## Pendente para F3/F4
 

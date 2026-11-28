@@ -1,4 +1,4 @@
-import { CURRENT_ACCOUNT_QUERY_PARAM } from '@lib/accounts/constants';
+import { CURRENT_ACCOUNT_QUERY_PARAM, MAX_ACCOUNTS } from '@lib/accounts/constants';
 import type { ActiveAccountNumber } from '@lib/accounts/types';
 
 /**
@@ -23,7 +23,7 @@ function readMap(): SlugMap {
     for (const [slug, entry] of Object.entries(parsed || {})) {
       if (typeof entry?.userId !== 'string') continue;
       const slot = Number(entry.slot);
-      if (slot >= 1 && slot <= 4) map[slug] = { userId: entry.userId, slot: slot as ActiveAccountNumber };
+      if (slot >= 1 && slot <= MAX_ACCOUNTS) map[slug] = { userId: entry.userId, slot: slot as ActiveAccountNumber };
     }
     return map;
   } catch {

@@ -1,5 +1,6 @@
 import type {DcId} from '@types';
 import {MOUNT_CLASS_TO} from '@config/debug';
+import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 
 import type {AppInstance} from '@lib/singleInstance';
 import type {UserAuth} from '@appManagers/constants';
@@ -7,13 +8,11 @@ import LocalStorageController from '@lib/localStorage';
 import {StoredAccountSessionData} from '@lib/accounts/types';
 
 
+// * uma chave por slot de conta: o fork Nexo opera até MAX_ACCOUNTS contas
+type AccountSlotKey = `account${number}`;
+
 type StorageValues = {
   state_id: number,
-
-  account1: StoredAccountSessionData,
-  account2: StoredAccountSessionData,
-  account3: StoredAccountSessionData,
-  account4: StoredAccountSessionData,
 
   // @deprecated the passcode key is handed over in window.sessionStorage now
   // (@lib/passcode/keyHandoff) — kept only so old, on-disk values can be purged
@@ -33,7 +32,7 @@ type StorageValues = {
   previous_account?: number, // only for back button when logging in to another account
   current_account?: number, // 1 if not set
   should_animate_main?: number
-}
+} & Record<AccountSlotKey, StoredAccountSessionData>;
 
 /**
  * @deprecated use these keys only for going to and from 'A' (a.k.a. 'Z') version
@@ -64,14 +63,11 @@ type DeprecatedStorageValues = {
 };
 
 const sessionStorage = new LocalStorageController<StorageValues & DeprecatedStorageValues>([
-  'account1',
-  'account2',
-  'account3',
-  'account4',
+  ...Array.from({length: MAX_ACCOUNTS}, (_, idx) => `account${idx + 1}`),
   'auth_key_fingerprint',
   'user_auth',
   'dc'
-]);
+] as (keyof (StorageValues & DeprecatedStorageValues))[]);
 
 MOUNT_CLASS_TO.appStorage = sessionStorage;
 export default sessionStorage;
