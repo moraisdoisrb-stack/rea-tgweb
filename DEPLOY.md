@@ -48,7 +48,7 @@ No serviço do **CRM** (não neste), configure:
 
 - `REA_TG_URL` — URL pública deste cliente, ex.: `https://nexo-xxxx.up.railway.app`
   (é a origem liberada no CORS e o destino do botão "Telegram" na sidebar)
-- `REA_SSO_SECRET` — `openssl rand -base64 32` (nunca reutilizar `APP_SECRET`)
+- `REA_SSO_SECRET` — opcional: `openssl rand -base64 32` (vazio = derivado de `APP_SECRET`)
 
 Fluxo: sidebar do Nexo → `/api/rea/sso/open` (exige login do CRM) → redireciona
 para `REA_TG_URL?rea=<ticket>`; o cliente troca o ticket por um token de 8 h e
