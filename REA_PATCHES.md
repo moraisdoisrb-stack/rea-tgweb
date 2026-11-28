@@ -102,6 +102,17 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   listener de `error` (captura) troca a imagem quebrada pelo fallback; `LOGO_URL` removido de
   `bridge.ts`.
 
+## Conectar outra conta (F8, 2026-11-28)
+
+- O CRM abre `/api/rea/sso/open?add=1` nos botões de nova conta (Inboxes "Conectar conta",
+  "+" e "Adicionar conta" do inbox); a rota repassa `reaAdd=1` à página Telegram.
+- `src/rea/index.ts` — com `reaAdd=1`, após trocar o ticket, aguarda o app logar e chama o fluxo
+  nativo `appSidebarLeft.addAccount()`: as telas de login (QR) do novo slot sobem sobre a conta
+  atual, como o item "Adicionar conta" do menu. Sem conta logada o parâmetro é ignorado (a página
+  já mostra o login). O parâmetro é removido da URL junto do ticket.
+- Limite do cliente: até 3 contas sem Premium nessa build; ao chegar no teto o próprio tweb exibe
+  o aviso de limite.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

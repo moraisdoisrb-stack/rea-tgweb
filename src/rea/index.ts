@@ -1,4 +1,5 @@
 import appImManager from '@lib/appImManager';
+import { MOUNT_CLASS_TO } from '@config/debug';
 import { exchangeTicket, getSession, registerAccount } from './bridge';
 import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
 
@@ -11,8 +12,9 @@ function currentPeerId(): string | null {
 
 function stripTicketParam(): void {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has('rea')) return;
+  if (!url.searchParams.has('rea') && !url.searchParams.has('reaAdd')) return;
   url.searchParams.delete('rea');
+  url.searchParams.delete('reaAdd');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
@@ -96,13 +98,41 @@ function watchAccountRegistration(): void {
   }, 3000);
 }
 
+/** Abre as telas de login (QR) de uma nova conta como o item nativo "Adicionar conta". */
+async function openAddAccountFlow(): Promise<void> {
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const sidebar = MOUNT_CLASS_TO?.appSidebarLeft as
+      | { addAccount?: () => Promise<void> }
+      | undefined;
+    if (appImManager.myId && typeof sidebar?.addAccount === 'function') {
+      try {
+        await sidebar.addAccount();
+      } catch (cause) {
+        console.warn('[rea] login de nova conta não abriu', cause);
+      }
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+  }
+  console.warn('[rea] app não ficou pronto para abrir o login de nova conta');
+}
+
 async function boot(): Promise<void> {
-  const ticket = new URL(window.location.href).searchParams.get('rea');
+  const params = new URL(window.location.href).searchParams;
+  const ticket = params.get('rea');
+  const wantsAddAccount = params.get('reaAdd') === '1';
   if (ticket) {
     const session = await exchangeTicket(ticket);
     stripTicketParam();
     if (!session) console.warn('[rea] ticket de sessão inválido ou expirado');
+  } else {
+    stripTicketParam();
   }
+
+  // "Conectar outra conta" no Nexo: abre o login (QR) de um novo slot sobre o
+  // app, em vez de cair na conta que o navegador já tem. Sem conta logada não
+  // há nada a fazer — a própria página já mostra o login.
+  if (wantsAddAccount) void openAddAccountFlow();
 
   mountPanel();
   void followPeer(currentPeerId());
