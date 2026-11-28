@@ -76,6 +76,16 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - `src/rea/index.ts` — foto e nome vêm de `appPeersManager`/`appAvatarsManager`
   (blob → object URL), repassados ao painel junto do `peer_changed`.
 
+## Registro automático da conta (F6, 2026-11-28)
+
+- `src/rea/bridge.ts` — `registerAccount()` → `POST /api/rea/account` com Bearer do SSO.
+- `src/rea/index.ts` — após o boot com sessão `rea`, um poll de 3 s em `appImManager.myId`
+  espera o login terminar (QR/telefone), lê o próprio usuário (`appPeersManager`) e registra a
+  conta no CRM uma única vez; `403`/sessão expirada apenas logam aviso.
+- Limite conhecido: o registro cria/atualiza o `ChannelAccount` (nome, username, telefone) no
+  workspace, mas não leva a sessão MTProto ao worker — envio/recebimento do CRM continua
+  dependendo das contas conectadas pelo worker.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

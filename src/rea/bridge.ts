@@ -259,3 +259,20 @@ export function setMode(
     body: JSON.stringify({ peerId, mode }),
   });
 }
+
+export type ReaAccountProfile = {
+  userId: string;
+  username?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
+};
+
+export function registerAccount(profile: ReaAccountProfile): Promise<{
+  account: { id: string; label: string; phoneNumber: string | null; status: string; created: boolean };
+}> {
+  return reaFetch('/api/rea/account', {
+    method: 'POST',
+    body: JSON.stringify(profile),
+  });
+}

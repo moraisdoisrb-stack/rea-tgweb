@@ -1,5 +1,5 @@
 import appImManager from '@lib/appImManager';
-import { exchangeTicket } from './bridge';
+import { exchangeTicket, getSession, registerAccount } from './bridge';
 import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
 
 function currentPeerId(): string | null {
@@ -54,6 +54,47 @@ async function followPeer(peerId: string | null): Promise<void> {
   if (info && currentPeerId() === peerId) setPeer(peerId, info);
 }
 
+let accountRegistered = false;
+
+/** Depois do login (QR/telefone), registra a conta logada no CRM uma única vez. */
+async function tryRegisterAccount(): Promise<void> {
+  if (accountRegistered || !getSession()) return;
+  const myId = appImManager.myId;
+  if (!myId) return;
+  try {
+    const managers = appImManager.managers;
+    const user = await managers.appPeersManager.getPeer(myId);
+    if (!user || !('first_name' in user)) return;
+    const username =
+      ('username' in user ? user.username : null) ??
+      (await managers.appPeersManager.getPeerUsername(myId)) ??
+      null;
+    const rawPhone = (user as { phone?: string }).phone ?? null;
+    await registerAccount({
+      userId: String(myId),
+      username: username || null,
+      firstName: user.first_name || null,
+      lastName: user.last_name || null,
+      phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : null,
+    });
+    accountRegistered = true;
+  } catch (cause) {
+    console.warn('[rea] registro da conta no CRM falhou', cause);
+  }
+}
+
+function watchAccountRegistration(): void {
+  if (!getSession()) return;
+  void tryRegisterAccount();
+  const timer = window.setInterval(() => {
+    if (accountRegistered || !getSession()) {
+      window.clearInterval(timer);
+      return;
+    }
+    void tryRegisterAccount();
+  }, 3000);
+}
+
 async function boot(): Promise<void> {
   const ticket = new URL(window.location.href).searchParams.get('rea');
   if (ticket) {
@@ -64,6 +105,7 @@ async function boot(): Promise<void> {
 
   mountPanel();
   void followPeer(currentPeerId());
+  watchAccountRegistration();
   appImManager.addEventListener('peer_changed', (chat) => {
     const peerId = chat?.peerId;
     void followPeer(peerId && peerId.isUser() ? String(peerId.toUserId()) : null);
