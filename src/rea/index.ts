@@ -54,13 +54,14 @@ async function followPeer(peerId: string | null): Promise<void> {
   if (info && currentPeerId() === peerId) setPeer(peerId, info);
 }
 
-let accountRegistered = false;
+/** Contas já registradas nesta sessão do navegador (o cliente suporta várias). */
+const registeredAccounts = new Set<string>();
 
-/** Depois do login (QR/telefone), registra a conta logada no CRM uma única vez. */
+/** Registra no CRM a conta atualmente ativa; cobre login e troca de conta. */
 async function tryRegisterAccount(): Promise<void> {
-  if (accountRegistered || !getSession()) return;
+  if (!getSession()) return;
   const myId = appImManager.myId;
-  if (!myId) return;
+  if (!myId || registeredAccounts.has(String(myId))) return;
   try {
     const managers = appImManager.managers;
     const user = await managers.appPeersManager.getPeer(myId);
@@ -77,7 +78,7 @@ async function tryRegisterAccount(): Promise<void> {
       lastName: user.last_name || null,
       phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : null,
     });
-    accountRegistered = true;
+    registeredAccounts.add(String(myId));
   } catch (cause) {
     console.warn('[rea] registro da conta no CRM falhou', cause);
   }
@@ -87,7 +88,7 @@ function watchAccountRegistration(): void {
   if (!getSession()) return;
   void tryRegisterAccount();
   const timer = window.setInterval(() => {
-    if (accountRegistered || !getSession()) {
+    if (!getSession()) {
       window.clearInterval(timer);
       return;
     }

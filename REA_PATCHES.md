@@ -80,8 +80,8 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 
 - `src/rea/bridge.ts` — `registerAccount()` → `POST /api/rea/account` com Bearer do SSO.
 - `src/rea/index.ts` — após o boot com sessão `rea`, um poll de 3 s em `appImManager.myId`
-  espera o login terminar (QR/telefone), lê o próprio usuário (`appPeersManager`) e registra a
-  conta no CRM uma única vez; `403`/sessão expirada apenas logam aviso.
+  registra cada conta ativa (login ou troca de conta no cliente, que suporta várias) via
+  `/api/rea/account`, uma vez por conta; `403`/sessão expirada apenas logam aviso.
 - Limite conhecido: o registro cria/atualiza o `ChannelAccount` (nome, username, telefone) no
   workspace, mas não leva a sessão MTProto ao worker — envio/recebimento do CRM continua
   dependendo das contas conectadas pelo worker.
