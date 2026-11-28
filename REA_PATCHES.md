@@ -112,6 +112,9 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   já mostra o login). O parâmetro é removido da URL junto do ticket.
 - Limite do cliente: até 3 contas sem Premium nessa build; ao chegar no teto o próprio tweb exibe
   o aviso de limite.
+- `src/rea/panel.scss` — enquanto as telas de login/QR de uma conta em adição estão abertas
+  (`body:has(#auth-pages)`), o launcher e o painel do Fan Insights ficam ocultos para não flutuar
+  sobre o overlay; voltam quando as telas fecham (login concluído ou cancelado).
 
 ## Pendente para F3/F4
 
