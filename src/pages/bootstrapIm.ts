@@ -4,7 +4,7 @@ import {doubleRaf} from '@helpers/schedulers';
 import isNativeVoiceRecorderSupported from '@helpers/voiceRecorder/isNativeSupported';
 import rootScope from '@lib/rootScope';
 
-import {disposeActiveAuthFlow} from '@/pages/mountAuthFlow';
+import {captureActiveAuthFlow, disposeAuthFlow} from '@/pages/mountAuthFlow';
 import {onStartImportFailed} from '@/pages/deactivatedScreen';
 
 let bootstrapped = false;
@@ -22,6 +22,11 @@ let bootstrapped = false;
 export async function bootstrapIm(): Promise<void> {
   if(bootstrapped) return;
   bootstrapped = true;
+
+  // * the sign-in screens up before the IM: one mounted later - the QR of a new
+  // * account opened over the app - stays, or it would vanish a second after
+  // * showing and hand the tab back to the previous account
+  const authFlowBefore = captureActiveAuthFlow();
 
   await rootScope.managers.appStateManager.pushToState('authState', {_: 'authStateSignedIn'});
 
@@ -63,7 +68,7 @@ export async function bootstrapIm(): Promise<void> {
 
   // Tear down the auth UI 1s after IM appears — same delay the legacy
   // `pageIm.onFirstMount` used so the cross-fade looks right.
-  disposeActiveAuthFlow(1000);
+  disposeAuthFlow(authFlowBefore, 1000);
 }
 
 let topLevel: Promise<typeof import('@lib/appDialogsManager')['default']>;

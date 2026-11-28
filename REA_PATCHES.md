@@ -176,6 +176,22 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - Compatível com o multi-conta nativo do tweb: cada conexão é um slot novo (`addAccount`), sem tocar
   nas sessões existentes.
 
+## QR sobrevive ao boot, raiz só QR e link de conexão (F13, 2026-11-29)
+
+- `src/pages/mountAuthFlow.tsx` / `src/pages/bootstrapIm.ts` — o boot do IM descartava, 1 s depois,
+  o fluxo de login **que estivesse ativo naquele momento** — e isso capturava o QR de nova conta
+  montado durante o boot do app, fechando-o em ~1–2 s e devolvendo a tela da conta antiga. Agora
+  `bootstrapIm` captura o fluxo no seu início (`captureActiveAuthFlow`) e só descarta esse; um QR
+  montado depois sobrevive.
+- `src/rea/index.ts` — a raiz fica isolada como tela de QR: o laço de 3 s não fixa mais a URL na
+  conta ativa (`rootIsQrOnly`); só `account_switched` (conexão concluída) leva a URL para
+  `/@conta-nova`. X/Esc/Voltar fecham o QR sem redirecionar.
+- `src/rea/bridge.ts` — link de conexão `?conn=` (90 dias, do CRM): guardado no `localStorage`,
+  trocado por sessão em `/api/rea/session` e usado para renová-la (`ensureReaSession`). Registro da
+  conta (`POST /api/rea/account`) funciona em qualquer navegador aberto por esse link.
+- O CRM passa o `conn` no `/api/rea/sso/open`, aceita `{connect}` na troca de sessão, expõe
+  `/api/rea/sso/link` e o botão **Copiar link** no Inboxes.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

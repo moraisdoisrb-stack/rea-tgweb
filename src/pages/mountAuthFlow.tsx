@@ -13,7 +13,7 @@ import {AuthFlowContextValue, CardSpec, navigateAuth} from '@/pages/authFlow';
  * primes the router, then mounts `<AuthCardsHost>` to the DOM.
  *
  * Returns the mounted host: its `dispose` tears the auth UI down once the user
- * is signed in (`pageIm`'s bootstrap does it through `disposeActiveAuthFlow`).
+ * is signed in (`pageIm`'s bootstrap does it through `captureActiveAuthFlow`).
  *
  * ```ts
  * const authFlow = mountAuthFlow(authState, options);
@@ -87,13 +87,16 @@ export function mountAuthFlow(authState: MountAuthFlowState, options: AuthFlowOp
 }
 
 /**
- * Tear down the currently mounted `<AuthCardsHost>` if any, after `delay` ms. Called
- * from `bootstrapIm` once the IM page has taken over. It is the host mounted now
- * that goes: one mounted in the meantime - an account added over the app the
- * moment it came up - is not the sign-in that led there.
+ * The host mounted right now, if any. `bootstrapIm` captures it at its very start: that is the
+ * sign-in that was up before the IM took over, and only that one goes with the cross-fade — a host
+ * mounted in the meantime (the QR of a new account opened over the app) is not this boot's to close.
  */
-export function disposeActiveAuthFlow(delay = 0): void {
-  const dispose = activeDispose;
+export function captureActiveAuthFlow(): (() => void) | null {
+  return activeDispose;
+}
+
+/** Disposes a host captured by `captureActiveAuthFlow`, after `delay` ms. */
+export function disposeAuthFlow(dispose: (() => void) | null, delay = 0): void {
   if(!dispose) return;
   if(delay) setTimeout(dispose, delay);
   else dispose();

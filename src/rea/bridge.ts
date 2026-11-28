@@ -146,6 +146,12 @@ export type ReaResult = {
 };
 
 const STORAGE_KEY = 'rea.session';
+/**
+ * Link de conexão do workspace (`?conn=`): vale meses, fica no localStorage e
+ * registra as contas conectadas em qualquer navegador; também renova a sessão
+ * do painel quando o token de acesso expira.
+ */
+const CONNECT_KEY = 'rea.connect';
 
 export const CRM_URL = (
   (import.meta.env.VITE_REA_CRM_URL as string | undefined) || 'https://hot-agent.up.railway.app'
@@ -175,6 +181,55 @@ export function clearSession(): void {
   window.sessionStorage.removeItem(STORAGE_KEY);
 }
 
+export function setConnectKey(key: string): void {
+  try {
+    window.localStorage.setItem(CONNECT_KEY, key);
+  } catch {
+    // storage bloqueado: o link vale só para esta visita
+  }
+}
+
+export function getConnectKey(): string | null {
+  try {
+    return window.localStorage.getItem(CONNECT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+async function exchangeConnect(connect: string): Promise<ReaSession | null> {
+  try {
+    const response = await fetch(`${CRM_URL}/api/rea/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ connect }),
+      credentials: 'omit',
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as ReaSession;
+    if (!data?.token) return null;
+    session = data;
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+let connecting: Promise<ReaSession | null> | null = null;
+
+/** A sessão do painel, renovada pelo link de conexão quando o token expira. */
+export function ensureReaSession(): Promise<ReaSession | null> {
+  const current = getSession();
+  if (current) return Promise.resolve(current);
+  const connect = getConnectKey();
+  if (!connect) return Promise.resolve(null);
+  connecting ||= exchangeConnect(connect).finally(() => {
+    connecting = null;
+  });
+  return connecting;
+}
+
 export async function exchangeTicket(ticket: string): Promise<ReaSession | null> {
   try {
     const response = await fetch(`${CRM_URL}/api/rea/session`, {
@@ -195,7 +250,7 @@ export async function exchangeTicket(ticket: string): Promise<ReaSession | null>
 }
 
 async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000): Promise<T> {
-  const current = getSession();
+  const current = await ensureReaSession();
   if (!current) throw new Error('Abra esta página pelo botão Telegram no Nexo');
   const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   // Sem prazo, um CRM que aceita a conexão e não responde deixa o botão em

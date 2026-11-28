@@ -10,7 +10,7 @@ import {
   settleUrl,
   slugFor,
 } from './accountUrl';
-import { exchangeTicket, getSession, registerAccount } from './bridge';
+import { ensureReaSession, exchangeTicket, getSession, registerAccount, setConnectKey } from './bridge';
 import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
 
 // Antes do boot do app: /@username vira a conta certa (?account=N).
@@ -32,9 +32,12 @@ function currentPeerId(): string | null {
 
 function stripTicketParam(): void {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has('rea') && !url.searchParams.has('reaAdd')) return;
+  if (!url.searchParams.has('rea') && !url.searchParams.has('reaAdd') && !url.searchParams.has('conn')) {
+    return;
+  }
   url.searchParams.delete('rea');
   url.searchParams.delete('reaAdd');
+  url.searchParams.delete('conn');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
@@ -100,7 +103,7 @@ const registeredAccounts = new Set<string>();
 
 /** Registra no CRM a conta atualmente ativa; cobre login e troca de conta. */
 async function tryRegisterAccount(): Promise<void> {
-  if (!getSession()) return;
+  if (!(await ensureReaSession())) return;
   const myId = appImManager.myId;
   if (!myId || registeredAccounts.has(String(myId))) return;
   try {
@@ -123,6 +126,11 @@ async function tryRegisterAccount(): Promise<void> {
 let connectRequested = false;
 let connectOverlayMounted = false;
 let connectWatchdog: number | undefined;
+/**
+ * A raiz é só a tela de QR (sem /@slug nem ?account): o laço periódico não fixa
+ * a URL na conta ativa. Só uma conexão bem-sucedida leva a URL para /@conta-nova.
+ */
+let rootIsQrOnly = false;
 
 function authPagesOpen(): boolean {
   return !!document.getElementById('auth-pages');
@@ -141,7 +149,7 @@ function endConnectIntent(): void {
  * Com as telas de login abertas nada é fixado: trocar a URL para /@conta-antiga
  * aqui era o "redirecionamento prematuro" que fechava o QR de conexão.
  */
-async function settleActiveAccount(): Promise<void> {
+async function settleActiveAccount(force = false): Promise<void> {
   if (!getSession()) return;
   if (authPagesOpen()) {
     connectOverlayMounted = true;
@@ -153,6 +161,8 @@ async function settleActiveAccount(): Promise<void> {
     // Montou e sumiu: o usuário fechou (X, Esc, voltar). A intenção termina aqui.
     endConnectIntent();
   }
+  // Na raiz não há vínculo com conta: só a conexão concluída fixa /@username.
+  if (rootIsQrOnly && !force) return;
   const myId = appImManager.myId;
   if (!myId) return;
   try {
@@ -183,7 +193,7 @@ function watchAccountRegistration(): void {
     endConnectIntent();
     void (async () => {
       await tryRegisterAccount();
-      await settleActiveAccount();
+      await settleActiveAccount(true);
     })();
   });
 }
@@ -267,6 +277,10 @@ async function openConnectFlow(): Promise<void> {
 async function boot(): Promise<void> {
   const params = new URL(window.location.href).searchParams;
   const ticket = params.get('rea');
+  const connectKey = params.get('conn');
+  // Link de conexão do workspace: fica no navegador e registra as contas
+  // conectadas aqui (inclusive num navegador que nunca fez login no CRM).
+  if (connectKey) setConnectKey(connectKey);
   if (ticket) {
     const session = await exchangeTicket(ticket);
     stripTicketParam();
@@ -274,11 +288,13 @@ async function boot(): Promise<void> {
   } else {
     stripTicketParam();
   }
+  if (!ticket && connectKey) void ensureReaSession();
 
   // A raiz é a página de login: com conta(s) já logada(s) ela abre o QR de um
   // novo slot sobre o app; num navegador vazio a própria página já mostra o
   // login. /@username e ?account=N são aberturas de uma conta existente.
-  if (!currentPathSlug() && !params.get('account') && (await hadKnownAccounts())) {
+  rootIsQrOnly = !currentPathSlug() && !params.get('account');
+  if (rootIsQrOnly && (await hadKnownAccounts())) {
     void openConnectFlow();
   }
 
