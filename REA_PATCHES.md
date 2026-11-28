@@ -50,6 +50,32 @@ Formato: arquivo — o que muda — por quê. Atualizar a cada commit `rea:`.
   `appImManager` `peer_changed` para saber qual usuário está aberto.
 - `src/index.ts` — importa `./rea` para ativar o painel.
 
+## Fan Insights — redesenho F5 (2026-11-28)
+
+Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
+`#column-right` nativo (mesma cor de superfície, raio, sombra e altura do chat).
+
+- `src/rea/panel.scss` — reescrito: `.rea-launcher` (círculo com a logo Nexo),
+  `.rea-panel` fixo em `--page-chats-padding` / `--right-column-width`, cabeçalho
+  "Fan Insights" com X, barra de abas com sublinhado lilás, cards de métrica,
+  switch, scripts, grade de mídia e modal de PPV. Sem transições.
+- `src/rea/panel.ts` — reescrito com 4 abas:
+  - **Info** — foto/nome/username do Telegram, total gasto / compras / pedido médio,
+    estágio, tags (adicionar/remover), memória da IA (`kviqbotNotes`) e opt-out.
+  - **Automação** — switch IA/HUMAN_ACTIVE, assumir/devolver, status verde/cinza,
+    fluxos ativos do workspace (somente leitura, rodam por evento) e scripts rápidos
+    que enviam a mensagem direto no chat.
+  - **Vendas** — cards Total gasto / PPVs comprados, modal "+ Criar PPV agora"
+    (catálogo de mídia paga ou upload do PC, preço, moeda, legenda e método) e
+    "Gerar link de pagamento" do vault, além das últimas 5 transações.
+  - **Mídia** — miniaturas das últimas mídias da biblioteca com botão Enviar
+    (mídia paga fica de fora: sai pela aba Vendas).
+- `src/rea/bridge.ts` — novos tipos e chamadas para `/api/rea/fan`,
+  `/api/rea/panel/message`, `/api/rea/panel/ppv`, `/api/rea/panel/ppv-upload`,
+  `/api/rea/panel/link`; FormData sem `content-type` manual.
+- `src/rea/index.ts` — foto e nome vêm de `appPeersManager`/`appAvatarsManager`
+  (blob → object URL), repassados ao painel junto do `peer_changed`.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.
