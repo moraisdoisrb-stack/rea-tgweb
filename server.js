@@ -33,6 +33,12 @@ app.get('/', (req, res) => {
   res.sendFile(__dirname + `/${indexFolderName}/index.html`);
 });
 
+// * /@username é a URL fixa de uma conta: o app resolve a conta pelo lado do
+// * cliente e fixa o caminho; o servidor entrega o index para qualquer slug
+app.get(/^\/@[A-Za-z0-9_]{3,64}\/?$/, (req, res) => {
+  res.sendFile(__dirname + `/${indexFolderName}/index.html`);
+});
+
 const server = useHttp ? http : https;
 
 const options = {};

@@ -1,8 +1,28 @@
 import appImManager from '@lib/appImManager';
 import { MOUNT_CLASS_TO } from '@config/debug';
+import { closeAddAccount } from '@lib/accounts/addAccount';
+import { getCurrentAccount } from '@lib/accounts/getCurrentAccount';
+import rootScope from '@lib/rootScope';
 import sessionStorage from '@lib/sessionStorage';
+import {
+  applyAccountPathToBoot,
+  currentPathSlug,
+  recordSlug,
+  settleUrl,
+  slugFor,
+} from './accountUrl';
 import { exchangeTicket, getSession, registerAccount } from './bridge';
 import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
+
+// Antes do boot do app: /@username vira a conta certa (?account=N).
+applyAccountPathToBoot();
+
+type AccountIdentity = {
+  firstName: string;
+  lastName: string | null;
+  username: string | null;
+  phone: string | null;
+};
 
 function currentPeerId(): string | null {
   const chat = appImManager.chat;
@@ -57,6 +77,25 @@ async function followPeer(peerId: string | null): Promise<void> {
   if (info && currentPeerId() === peerId) setPeer(peerId, info);
 }
 
+async function readAccount(peerId: number | string): Promise<AccountIdentity | null> {
+  const numericPeerId = Number(peerId);
+  if (!Number.isFinite(numericPeerId)) return null;
+  const managers = appImManager.managers;
+  const user = await managers.appPeersManager.getPeer(numericPeerId);
+  if (!user || !('first_name' in user)) return null;
+  const username =
+    ('username' in user ? user.username : null) ??
+    (await managers.appPeersManager.getPeerUsername(numericPeerId)) ??
+    null;
+  const rawPhone = (user as { phone?: string }).phone ?? null;
+  return {
+    firstName: user.first_name || '',
+    lastName: user.last_name ?? null,
+    username: username || null,
+    phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : null,
+  };
+}
+
 /** Contas já registradas nesta sessão do navegador (o cliente suporta várias). */
 const registeredAccounts = new Set<string>();
 
@@ -66,20 +105,14 @@ async function tryRegisterAccount(): Promise<void> {
   const myId = appImManager.myId;
   if (!myId || registeredAccounts.has(String(myId))) return;
   try {
-    const managers = appImManager.managers;
-    const user = await managers.appPeersManager.getPeer(myId);
-    if (!user || !('first_name' in user)) return;
-    const username =
-      ('username' in user ? user.username : null) ??
-      (await managers.appPeersManager.getPeerUsername(myId)) ??
-      null;
-    const rawPhone = (user as { phone?: string }).phone ?? null;
+    const identity = await readAccount(myId);
+    if (!identity) return;
     await registerAccount({
       userId: String(myId),
-      username: username || null,
-      firstName: user.first_name || null,
-      lastName: user.last_name || null,
-      phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : null,
+      username: identity.username,
+      firstName: identity.firstName || null,
+      lastName: identity.lastName,
+      phone: identity.phone,
     });
     registeredAccounts.add(String(myId));
   } catch (cause) {
@@ -87,16 +120,44 @@ async function tryRegisterAccount(): Promise<void> {
   }
 }
 
+/**
+ * Fixa a URL da conta ativa em /@username e anota o mapa username→slot.
+ * Roda no login, na troca de conta e periodicamente enquanto o app está aberto.
+ */
+async function settleActiveAccount(): Promise<void> {
+  if (!getSession()) return;
+  const myId = appImManager.myId;
+  if (!myId) return;
+  try {
+    const identity = await readAccount(myId);
+    if (!identity) return;
+    const slug = slugFor(identity.username, String(myId));
+    recordSlug(slug, getCurrentAccount(), String(myId));
+    settleUrl(slug);
+    if (openedLoginOverlay && currentPathSlug()) {
+      openedLoginOverlay = false;
+      closeAddAccount();
+    }
+  } catch (cause) {
+    console.warn('[rea] URL da conta não fixada', cause);
+  }
+}
+
 function watchAccountRegistration(): void {
   if (!getSession()) return;
   void tryRegisterAccount();
+  void settleActiveAccount();
   const timer = window.setInterval(() => {
     if (!getSession()) {
       window.clearInterval(timer);
       return;
     }
+    void settleActiveAccount();
     void tryRegisterAccount();
   }, 3000);
+  rootScope.addEventListener('account_switched', () => {
+    void settleActiveAccount();
+  });
 }
 
 /** O navegador já tinha alguma conta Telegram logada antes desta página abrir. */
@@ -126,10 +187,12 @@ async function openAddAccountFlow(): Promise<void> {
   console.warn('[rea] app não ficou pronto para abrir o login de nova conta');
 }
 
+/** A raiz abriu o QR de login: some quando a conta logada assume a URL /@username. */
+let openedLoginOverlay = false;
+
 async function boot(): Promise<void> {
   const params = new URL(window.location.href).searchParams;
   const ticket = params.get('rea');
-  const wantsAddAccount = params.get('reaAdd') === '1';
   if (ticket) {
     const session = await exchangeTicket(ticket);
     stripTicketParam();
@@ -138,11 +201,13 @@ async function boot(): Promise<void> {
     stripTicketParam();
   }
 
-  // "Conectar outra conta" no Nexo: abre o login (QR) de um novo slot sobre o
-  // app, em vez de cair na conta que o navegador já tem. Sem conta logada não
-  // há nada a fazer — a própria página já mostra o login; e, num navegador
-  // vazio, não sobrepõe um segundo login logo após o primeiro.
-  if (wantsAddAccount && (await hadKnownAccounts())) void openAddAccountFlow();
+  // A raiz é a página de login: com conta(s) já logada(s) ela abre o QR de um
+  // novo slot sobre o app; num navegador vazio a própria página já mostra o
+  // login. /@username e ?account=N são aberturas de uma conta existente.
+  if (!currentPathSlug() && !params.get('account') && (await hadKnownAccounts())) {
+    openedLoginOverlay = true;
+    void openAddAccountFlow();
+  }
 
   mountPanel();
   void followPeer(currentPeerId());

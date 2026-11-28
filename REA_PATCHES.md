@@ -102,19 +102,26 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   listener de `error` (captura) troca a imagem quebrada pelo fallback; `LOGO_URL` removido de
   `bridge.ts`.
 
-## Conectar outra conta (F8, 2026-11-28)
+## Conectar outra conta (F8+F9, 2026-11-28)
 
-- O CRM abre `/api/rea/sso/open?add=1` nos botões de nova conta (Inboxes "Conectar conta",
-  "+" e "Adicionar conta" do inbox); a rota repassa `reaAdd=1` à página Telegram.
-- `src/rea/index.ts` — com `reaAdd=1`, após trocar o ticket, aguarda o app logar e chama o fluxo
-  nativo `appSidebarLeft.addAccount()`: as telas de login (QR) do novo slot sobem sobre a conta
-  atual, como o item "Adicionar conta" do menu. Sem conta logada o parâmetro é ignorado (a página
-  já mostra o login). O parâmetro é removido da URL junto do ticket.
+- O CRM abre `/api/rea/sso/open` em nova aba para conectar conta; a rota não manda mais
+  `add=1` (contrato anterior do F8 removido). Os botões de nova conta usam a mesma rota.
+- **Raiz = login (F9).** `src/rea/index.ts` — ao abrir a raiz (`/`, sem `/@slug` e sem
+  `?account`), se o navegador já tem conta(s), a página chama o fluxo nativo
+  `appSidebarLeft.addAccount()`: o QR sobe sobre o app. Num navegador vazio a própria página
+  mostra o login. Reaberturas internas com `?account=N` não disparam o QR.
+- **URL por conta (F9).** `src/rea/accountUrl.ts` — cada conta logada ganha URL fixa
+  `/@username` (sem username: `/@id<userId>`). No import (antes do boot) o caminho é traduzido
+  para a query interna `?account=N` que o tweb usa para escolher o slot; depois que a conta
+  ativa carrega, a URL visível é refixada em `/@username` (login, troca de conta e revisão a
+  cada 3 s). O mapa username→slot fica em `localStorage` (`nexo.account-urls.v1`) do navegador;
+  `/@username` desconhecido cai na raiz (login). O slug também é registrado no CRM por
+  `/api/rea/account`.
+- `server.js` — entrega `dist/index.html` para `/@slug` (SPA fallback), sem tocar estáticos.
+- `src/rea/panel.scss` — enquanto as telas de login/QR estão abertas (`body:has(#auth-pages)`),
+  o launcher e o painel do Fan Insights ficam ocultos; voltam ao fechar.
 - Limite do cliente: até 3 contas sem Premium nessa build; ao chegar no teto o próprio tweb exibe
   o aviso de limite.
-- `src/rea/panel.scss` — enquanto as telas de login/QR de uma conta em adição estão abertas
-  (`body:has(#auth-pages)`), o launcher e o painel do Fan Insights ficam ocultos para não flutuar
-  sobre o overlay; voltam quando as telas fecham (login concluído ou cancelado).
 
 ## Pendente para F3/F4
 
