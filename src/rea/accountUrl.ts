@@ -53,6 +53,28 @@ export function currentPathSlug(): string | null {
   return match ? match[1].toLowerCase() : null;
 }
 
+/**
+ * Slot onde `userId` está logado, lido direto dos slots do navegador
+ * (`localStorage.accountN.userId`). É a fonte de verdade do endereço da
+ * conta: o mapa slug→slot pode estar velho (conta conectada em outra versão
+ * da página), mas o slot onde a sessão vive não.
+ */
+function slotOfUserId(userId: string): ActiveAccountNumber | null {
+  for (let slot = 1; slot <= MAX_ACCOUNTS; slot++) {
+    try {
+      const raw = localStorage.getItem(`account${slot}`);
+      if (!raw) continue;
+      const data = JSON.parse(raw) as { userId?: string | number };
+      if (data?.userId !== undefined && String(data.userId) === userId) {
+        return slot as ActiveAccountNumber;
+      }
+    } catch {
+      // valor ilegível neste slot: tenta o próximo
+    }
+  }
+  return null;
+}
+
 export function recordSlug(slug: string, slot: ActiveAccountNumber, userId: string): void {
   const map = readMap();
   let changed = false;
@@ -72,31 +94,61 @@ export function recordSlug(slug: string, slot: ActiveAccountNumber, userId: stri
 
 /**
  * Roda no import (antes do boot do app): `/@username` vira a query de conta.
- * O caminho fica; slug desconhecido neste navegador volta para a raiz (login).
+ * O caminho fica; slug desconhecido e sem `?au` volta para a raiz (login).
  *
- * A conta é fixada aqui também (`setCurrentAccount`): o proxy do app lê a conta
- * da URL durante a sua própria inicialização, que acontece antes deste módulo
- * (o fork importa o appImManager primeiro). Sem esta fixação o cache ficava na
- * conta 1 e toda aba `/@slug` abria ela — as abas de contas diferentes caíam
- * todas na mesma conta.
+ * A conta é resolvida pelo **userId** (`?au=`, que o CRM manda, ou o userId
+ * guardado no mapa) consultando os slots do navegador (`localStorage.accountN`)
+ * — nunca pelo slot que o mapa dizia: o mapa pode estar velho (conta conectada
+ * antes dos slots mudarem de lugar) e era isso que fazia duas abas de contas
+ * diferentes abrirem a mesma conta. `?au` sem sessão neste navegador cai na
+ * raiz (login) em vez de abrir a conta errada.
+ *
+ * A conta é fixada aqui também (`setCurrentAccount`): o proxy do app lê a
+ * conta na sua própria inicialização, que acontece antes deste módulo (o fork
+ * importa o appImManager primeiro). Sem esta fixação o cache ficava na conta 1.
  */
 export function applyAccountPathToBoot(): void {
-  const slug = currentPathSlug();
-  if (!slug) return;
   const url = new URL(window.location.href);
+  const slug = currentPathSlug();
+  const requestedUserId = url.searchParams.get('au') || '';
+  if (!slug) {
+    // A raiz não abre conta: um `au` solto não tem para onde ir.
+    if (requestedUserId) {
+      url.searchParams.delete('au');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+    return;
+  }
+
   const entry = readMap()[slug];
-  const slot = entry?.slot ?? 1;
+  const userId = requestedUserId || entry?.userId || '';
+  const resolved = userId ? slotOfUserId(userId) : null;
+  // Pedido explícito do CRM (au) e a conta não está logada aqui: raiz = login.
+  // Sem pedido, o slot do mapa ainda serve de palpite se a varredura local
+  // não enxergar os slots (storage cifrado com senha).
+  const slot = resolved ?? (requestedUserId ? null : entry?.slot ?? null);
+
+  if (slot === null) {
+    url.pathname = '/';
+    url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+    url.searchParams.delete('au');
+    setCurrentAccount(1);
+    apiManagerProxy.getTabState().accountNumber = 1;
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return;
+  }
+
+  if (resolved) recordSlug(slug, resolved, userId);
+
+  if (slot === 1) url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+  else url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, String(slot));
+  // O `au` já foi consumido: a URL fica limpa (o CRM reenvia no próximo Open).
+  url.searchParams.delete('au');
+
   setCurrentAccount(slot);
   // O estado da aba (usado pelo worker e pelas outras abas) já foi montado com
   // a conta 1 antes deste módulo: corrige aqui para não anunciar conta errada.
   apiManagerProxy.getTabState().accountNumber = slot;
-  if (!entry) {
-    url.pathname = '/';
-  } else if (entry.slot === 1) {
-    url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
-  } else {
-    url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, String(entry.slot));
-  }
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 

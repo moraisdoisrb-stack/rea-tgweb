@@ -11,7 +11,7 @@ import {
   slugFor,
 } from './accountUrl';
 import { ensureReaSession, exchangeTicket, getSession, registerAccount, setConnectKey } from './bridge';
-import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
+import { mountPanel, setPeer, setAccountLabel, type ReaPeerInfo } from './panel';
 
 // Antes do boot do app: /@username vira a conta certa (?account=N).
 applyAccountPathToBoot();
@@ -32,12 +32,18 @@ function currentPeerId(): string | null {
 
 function stripTicketParam(): void {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has('rea') && !url.searchParams.has('reaAdd') && !url.searchParams.has('conn')) {
+  if (
+    !url.searchParams.has('rea') &&
+    !url.searchParams.has('reaAdd') &&
+    !url.searchParams.has('conn') &&
+    !url.searchParams.has('au')
+  ) {
     return;
   }
   url.searchParams.delete('rea');
   url.searchParams.delete('reaAdd');
   url.searchParams.delete('conn');
+  url.searchParams.delete('au');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
@@ -100,6 +106,35 @@ async function readAccount(peerId: number | string): Promise<AccountIdentity | n
 
 /** Contas já registradas nesta sessão do navegador (o cliente suporta várias). */
 const registeredAccounts = new Set<string>();
+
+/** Título da aba e identificação no painel, para diferenciar abas de contas diferentes. */
+let chromeKey = '';
+function applyAccountChrome(slug: string, identity: AccountIdentity): void {
+  const label = identity.username ? `@${identity.username}` : identity.firstName || slug;
+  if (chromeKey === label) return;
+  chromeKey = label;
+  document.title = `${label} · Nexo`;
+  setAccountLabel(label);
+}
+
+async function refreshChrome(): Promise<void> {
+  const myId = appImManager.myId;
+  if (!myId) return;
+  const identity = await readAccount(myId);
+  if (!identity) return;
+  applyAccountChrome(slugFor(identity.username, String(myId)), identity);
+}
+
+/** A primeira conta do app nem sempre tem sessão do CRM: o título fixa sozinho. */
+function watchTabTitle(): void {
+  let attempts = 0;
+  const timer = window.setInterval(() => {
+    attempts++;
+    void refreshChrome();
+    if (chromeKey || attempts >= 60) window.clearInterval(timer);
+  }, 1000);
+  rootScope.addEventListener('account_switched', () => void refreshChrome());
+}
 
 /** Registra no CRM a conta atualmente ativa; cobre login e troca de conta. */
 async function tryRegisterAccount(): Promise<void> {
@@ -169,6 +204,7 @@ async function settleActiveAccount(force = false): Promise<void> {
     const identity = await readAccount(myId);
     if (!identity) return;
     const slug = slugFor(identity.username, String(myId));
+    applyAccountChrome(slug, identity);
     recordSlug(slug, getCurrentAccount(), String(myId));
     settleUrl(slug);
   } catch (cause) {
@@ -315,6 +351,7 @@ async function boot(): Promise<void> {
   }
 
   mountPanel();
+  watchTabTitle();
   void followPeer(currentPeerId());
   watchAccountRegistration();
   appImManager.addEventListener('peer_changed', (chat) => {

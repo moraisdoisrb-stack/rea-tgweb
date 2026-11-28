@@ -108,6 +108,23 @@ let panel: HTMLElement | null = null;
 let content: HTMLElement | null = null;
 let tabsHost: HTMLElement | null = null;
 let launcher: HTMLButtonElement | null = null;
+/** Conta Telegram desta aba, para diferenciar abas de contas diferentes. */
+let accountLabel = '';
+
+function paintIdentity(): void {
+  const identity = panel?.querySelector('.rea-identity');
+  if (!identity) return;
+  const session = getSession();
+  identity.textContent = [session ? session.workspace.name : 'sem sessão Nexo', accountLabel]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function setAccountLabel(label: string): void {
+  if (accountLabel === label) return;
+  accountLabel = label;
+  paintIdentity();
+}
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -714,11 +731,7 @@ function render(): void {
   launcher?.classList.toggle('is-open', state.open);
   document.body.classList.toggle('rea-panel-open', state.open);
   renderTabs();
-  const identity = panel.querySelector('.rea-identity');
-  if (identity) {
-    const session = getSession();
-    identity.textContent = session ? session.workspace.name : 'sem sessão Nexo';
-  }
+  paintIdentity();
   renderBody();
 }
 

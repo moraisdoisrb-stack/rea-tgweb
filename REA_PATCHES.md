@@ -204,6 +204,20 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   com `?rea=&conn=`. Cada aba passa a viver na sua conta; abrir todas em paralelo é permitido e
   nenhuma aba encerra ou troca a conta de outra.
 
+## A conta certa em cada aba (F16, 2026-11-29)
+
+- `src/rea/accountUrl.ts` — o slot da conta passou a ser achado pelo **userId** nos slots do
+  navegador (`localStorage.accountN`), não pelo `slot` gravado no mapa `nexo.account-urls.v1`,
+  que envelhece (conta conectada antes dos slots mudarem de lugar). Eram os mapas velhos que
+  faziam duas abas com URLs de contas diferentes abrirem a mesma conta. O CRM agora manda
+  `?au=<telegramUserId>` no `/api/rea/sso/open`, que é a fonte autoritativa: sem essa conta
+  logada neste navegador a aba cai na raiz (login/QR) em vez de mostrar outra conta. O mapa se
+  corrige sozinho (`recordSlug`) quando o slot real é encontrado.
+- `src/rea/index.ts` — o `au` também é removido da URL depois do boot (`stripTicketParam`).
+  O título da aba passa a ser `@username · Nexo` (ou nome/`id<userId>`) e o painel mostra a conta
+  Telegram ao lado do workspace, para diferenciar as 20+ abas abertas.
+- O CRM (`/api/rea/sso/open`) só ganha o `au`; o resto do fluxo (ticket + conn) não muda.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.
