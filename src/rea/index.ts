@@ -1,5 +1,6 @@
 import appImManager from '@lib/appImManager';
 import { MOUNT_CLASS_TO } from '@config/debug';
+import sessionStorage from '@lib/sessionStorage';
 import { exchangeTicket, getSession, registerAccount } from './bridge';
 import { mountPanel, setPeer, type ReaPeerInfo } from './panel';
 
@@ -98,6 +99,14 @@ function watchAccountRegistration(): void {
   }, 3000);
 }
 
+/** O navegador já tinha alguma conta Telegram logada antes desta página abrir. */
+async function hadKnownAccounts(): Promise<boolean> {
+  const count = await sessionStorage.get('number_of_accounts');
+  if (Number(count) > 0) return true;
+  const first = await sessionStorage.get('account1');
+  return !!first?.userId;
+}
+
 /** Abre as telas de login (QR) de uma nova conta como o item nativo "Adicionar conta". */
 async function openAddAccountFlow(): Promise<void> {
   for (let attempt = 0; attempt < 90; attempt++) {
@@ -131,8 +140,9 @@ async function boot(): Promise<void> {
 
   // "Conectar outra conta" no Nexo: abre o login (QR) de um novo slot sobre o
   // app, em vez de cair na conta que o navegador já tem. Sem conta logada não
-  // há nada a fazer — a própria página já mostra o login.
-  if (wantsAddAccount) void openAddAccountFlow();
+  // há nada a fazer — a própria página já mostra o login; e, num navegador
+  // vazio, não sobrepõe um segundo login logo após o primeiro.
+  if (wantsAddAccount && (await hadKnownAccounts())) void openAddAccountFlow();
 
   mountPanel();
   void followPeer(currentPeerId());
