@@ -137,6 +137,13 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
 - `src/rea/index.ts` — o QR da raiz fica aberto até a conta conectar de fato: enquanto `#auth-pages` existe, o laço
   das 3 s não fixa URL nem fecha o overlay; `account_switched` só então fixa `/@username` da conta nova.
 
+## Envio do painel (F10)
+
+- `src/rea/panel.ts` — `mutate`, envio de PPV e envio de link zeram `state.busy` no `finally`: antes o primeiro
+  envio deixava o painel preso em "Enviando…" e todas as ações seguintes eram ignoradas.
+- `src/rea/bridge.ts` — `reaFetch` aborta em 30 s (upload do PPV: 120 s) e mostra a causa, em vez de deixar o
+  botão esperando para sempre.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

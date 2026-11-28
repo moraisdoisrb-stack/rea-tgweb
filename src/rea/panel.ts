@@ -598,6 +598,7 @@ async function mutate(action: () => Promise<void>, success: string): Promise<voi
   } catch (error) {
     state.error = error instanceof Error ? error.message : 'Falha ao executar a ação';
   } finally {
+    state.busy = false;
     await refresh();
   }
 }
@@ -747,6 +748,7 @@ async function submitPpv(): Promise<void> {
   } catch (error) {
     state.error = error instanceof Error ? error.message : 'Falha ao enviar o PPV';
   } finally {
+    state.busy = false;
     await refresh();
   }
 }
@@ -774,6 +776,7 @@ async function submitLink(): Promise<void> {
   } catch (error) {
     state.error = error instanceof Error ? error.message : 'Falha ao enviar o link';
   } finally {
+    state.busy = false;
     await refresh();
   }
 }

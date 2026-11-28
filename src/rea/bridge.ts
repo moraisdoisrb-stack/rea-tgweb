@@ -159,19 +159,34 @@ export async function exchangeTicket(ticket: string): Promise<ReaSession | null>
   }
 }
 
-async function reaFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000): Promise<T> {
   const current = getSession();
   if (!current) throw new Error('Abra esta página pelo botão Telegram no Nexo');
   const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
-  const response = await fetch(`${CRM_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body && !isForm ? { 'content-type': 'application/json' } : {}),
-      ...init?.headers,
-      authorization: `Bearer ${current.token}`,
-    },
-    credentials: 'omit',
-  });
+  // Sem prazo, um CRM que aceita a conexão e não responde deixa o botão em
+  // "Enviando…" para sempre; o abort devolve o controle com a causa.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(`${CRM_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init?.body && !isForm ? { 'content-type': 'application/json' } : {}),
+        ...init?.headers,
+        authorization: `Bearer ${current.token}`,
+      },
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+  } catch (cause) {
+    if (controller.signal.aborted) {
+      throw new Error(`O CRM não respondeu em ${Math.round(timeoutMs / 1000)} s. Tente de novo.`);
+    }
+    throw cause;
+  } finally {
+    window.clearTimeout(timer);
+  }
   if (response.status === 401) {
     clearSession();
     throw new Error('Sessão expirada. Abra de novo pelo Nexo.');
@@ -235,7 +250,7 @@ export function sendPpv(
 
 export function sendPpvUpload(peerId: string, form: FormData): Promise<{ offerId: string; priceLabel: string }> {
   form.set('peerId', peerId);
-  return reaFetch('/api/rea/panel/ppv-upload', { method: 'POST', body: form });
+  return reaFetch('/api/rea/panel/ppv-upload', { method: 'POST', body: form }, 120_000);
 }
 
 export function sendPaymentLink(
