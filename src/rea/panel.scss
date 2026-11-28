@@ -638,6 +638,13 @@
   }
 }
 
+// Telas de login/QR de uma conta em adição sobem sobre o app (#auth-pages,
+// addAccount); o painel e o botão do Fan Insights não devem flutuar sobre elas.
+body:has(#auth-pages) .rea-launcher,
+body:has(#auth-pages) .rea-panel {
+  display: none !important;
+}
+
 // Mídia remota que falha (URL expirada, rede) vira espaço neutro — nunca o
 // ícone de imagem quebrada. O avatar cai para as iniciais (panel.ts).
 .rea-panel img.is-broken {
