@@ -4,13 +4,15 @@ import { getCurrentAccount } from '@lib/accounts/getCurrentAccount';
 import rootScope from '@lib/rootScope';
 import sessionStorage from '@lib/sessionStorage';
 import {
+  JUST_CONNECTED_KEY,
+  JUST_CONNECTED_SLOT_KEY,
   applyAccountPathToBoot,
   currentPathSlug,
   recordSlug,
   settleUrl,
   slugFor,
 } from './accountUrl';
-import { ensureReaSession, exchangeTicket, getSession, registerAccount, setConnectKey } from './bridge';
+import { ensureReaSession, exchangeTicket, registerAccount, setConnectKey } from './bridge';
 import { mountPanel, setPeer, setAccountLabel, type ReaPeerInfo } from './panel';
 
 // Antes do boot do app: /@username vira a conta certa (?account=N).
@@ -166,6 +168,8 @@ let connectWatchdog: number | undefined;
  * a URL na conta ativa. Só uma conexão bem-sucedida leva a URL para /@conta-nova.
  */
 let rootIsQrOnly = false;
+/** Uma troca terminou com o QR na frente: a URL é fixada quando ele fechar. */
+let settlePendingAfterAuth = false;
 
 function authPagesOpen(): boolean {
   return !!document.getElementById('auth-pages');
@@ -181,11 +185,11 @@ function endConnectIntent(): void {
 /**
  * Fixa a URL da conta ativa em /@username e anota o mapa username→slot.
  * Roda no login, na troca de conta e periodicamente enquanto o app está aberto.
- * Com as telas de login abertas nada é fixado: trocar a URL para /@conta-antiga
- * aqui era o "redirecionamento prematuro" que fechava o QR de conexão.
+ * Não depende da sessão do CRM: a URL de cada conta tem de sobreviver a toda
+ * recarga, tenha a aba sessão do CRM ou não. Com as telas de login abertas nada
+ * é fixado: trocar a URL para /@conta-antiga ali fecharia o QR de conexão.
  */
 async function settleActiveAccount(force = false): Promise<void> {
-  if (!getSession()) return;
   if (authPagesOpen()) {
     connectOverlayMounted = true;
     return;
@@ -200,46 +204,60 @@ async function settleActiveAccount(force = false): Promise<void> {
   if (rootIsQrOnly && !force) return;
   const myId = appImManager.myId;
   if (!myId) return;
+  const accountNumber = getCurrentAccount();
+  // * durante a troca o myId pode ser ainda o da conta que saiu: sem conferir o
+  // * slot, a URL (e o mapa) fixaria o slug da conta errada
+  const accountData = await sessionStorage.get(`account${accountNumber}`).catch((): undefined => undefined);
+  if (accountData?.userId !== undefined && String(accountData.userId) !== String(myId)) return;
   try {
     const identity = await readAccount(myId);
     if (!identity) return;
     const slug = slugFor(identity.username, String(myId));
     applyAccountChrome(slug, identity);
-    recordSlug(slug, getCurrentAccount(), String(myId));
-    settleUrl(slug);
+    recordSlug(slug, accountNumber, String(myId));
+    settleUrl(slug, accountNumber);
   } catch (cause) {
     console.warn('[rea] URL da conta não fixada', cause);
   }
 }
 
 function watchAccountRegistration(): void {
-  if (!getSession()) return;
   void tryRegisterAccount();
   void settleActiveAccount();
   const timer = window.setInterval(() => {
-    if (!getSession()) {
-      window.clearInterval(timer);
-      return;
-    }
+    // * a URL da conta vale sem sessão do CRM; o registro decide sozinho
     void settleActiveAccount();
     void tryRegisterAccount();
   }, 3000);
-  rootScope.addEventListener('account_switched', () => {
-    // A conta nova conectou: registra no CRM e só então fixa a URL da conta nova.
-    // Se a troca cair no recarregamento, o boot não reabre o QR que acabou de conectar.
+  rootScope.addEventListener('account_switched', ({ to }) => {
+    // Uma conta entrou nesta aba: a raiz deixou de ser só o QR. Anota o slot
+    // antes de qualquer recarga e registra no CRM; a URL é fixada assim que as
+    // telas de login saírem da frente (a conta nova ainda está subindo).
+    rootIsQrOnly = false;
     if (connectRequested) {
       try {
-        window.sessionStorage.setItem('rea.just-connected', String(Date.now()));
+        window.sessionStorage.setItem(JUST_CONNECTED_KEY, String(Date.now()));
+        window.sessionStorage.setItem(JUST_CONNECTED_SLOT_KEY, String(to));
       } catch {
         // sem storage: o pior caso é o QR abrir de novo no recarregamento
       }
     }
     endConnectIntent();
+    // * a URL fica pendente se a troca termina com o QR ainda na frente: tenta de
+    // * novo assim que as telas de login fecharem
+    if (authPagesOpen()) settlePendingAfterAuth = true;
     void (async () => {
       await tryRegisterAccount();
       await settleActiveAccount(true);
     })();
   });
+  const settleWhenAuthClosed = window.setInterval(() => {
+    if (settlePendingAfterAuth && !authPagesOpen()) {
+      window.clearInterval(settleWhenAuthClosed);
+      settlePendingAfterAuth = false;
+      void settleActiveAccount(true);
+    }
+  }, 500);
 }
 
 /** O navegador já tinha alguma conta Telegram logada antes desta página abrir. */
@@ -340,9 +358,10 @@ async function boot(): Promise<void> {
   rootIsQrOnly = !currentPathSlug() && !params.get('account');
   let justConnected = false;
   try {
-    const at = Number(window.sessionStorage.getItem('rea.just-connected'));
+    const at = Number(window.sessionStorage.getItem(JUST_CONNECTED_KEY));
     if (at && Date.now() - at < 60_000) justConnected = true;
-    window.sessionStorage.removeItem('rea.just-connected');
+    window.sessionStorage.removeItem(JUST_CONNECTED_KEY);
+    window.sessionStorage.removeItem(JUST_CONNECTED_SLOT_KEY);
   } catch {
     justConnected = false;
   }

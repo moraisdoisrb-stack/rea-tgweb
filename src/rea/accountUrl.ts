@@ -1,6 +1,7 @@
 import apiManagerProxy from '@lib/apiManagerProxy';
 import { CURRENT_ACCOUNT_QUERY_PARAM, MAX_ACCOUNTS } from '@lib/accounts/constants';
 import { setCurrentAccount } from '@lib/accounts/getCurrentAccount';
+import { getValidatedAccount } from '@lib/accounts/getValidatedAccount';
 import type { ActiveAccountNumber } from '@lib/accounts/types';
 
 /**
@@ -8,13 +9,25 @@ import type { ActiveAccountNumber } from '@lib/accounts/types';
  * O tweb escolhe a conta pela query `?account=N`; esta camada traduz
  * `/@username` na query antes de o app resolver a conta e refixa a URL
  * visível depois que a conta ativa está pronta — a URL nunca fica trocando.
+ *
+ * A URL fixa mantém `?account=N` junto com o slug: o slot é o que sobrevive a
+ * qualquer recarga, mesmo quando o mapa slug→conta se perdeu ou o slot não pôde
+ * ser lido (ex.: armazenamento cifrado). O mapa e a varredura por userId só
+ * decidem quando a URL ainda não conhece o slot (`/@slug` vindo do CRM).
  */
 const STORAGE_KEY = 'nexo.account-urls.v1';
+// * gravados na aba quando uma conexão termina: uma recarga da raiz logo depois
+// * volta para a conta conectada em vez de reabrir o QR (ver index.ts)
+export const JUST_CONNECTED_KEY = 'rea.just-connected';
+export const JUST_CONNECTED_SLOT_KEY = 'rea.just-connected-slot';
+const JUST_CONNECTED_TTL = 5 * 60_000;
 
 type SlugEntry = { userId: string; slot: ActiveAccountNumber };
 type SlugMap = Record<string, SlugEntry>;
 
 const SLUG_PATH = /^\/@([A-Za-z0-9_]{3,64})\/?$/;
+const ID_SLUG = /^id(\d{1,20})$/;
+
 
 function readMap(): SlugMap {
   try {
@@ -75,6 +88,18 @@ function slotOfUserId(userId: string): ActiveAccountNumber | null {
   return null;
 }
 
+function userIdOfSlot(slot: number): string | null {
+  try {
+    const raw = localStorage.getItem(`account${slot}`);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as { userId?: string | number };
+    return data?.userId !== undefined ? String(data.userId) : null;
+  } catch {
+    return null;
+  }
+}
+
+
 export function recordSlug(slug: string, slot: ActiveAccountNumber, userId: string): void {
   const map = readMap();
   let changed = false;
@@ -92,16 +117,45 @@ export function recordSlug(slug: string, slot: ActiveAccountNumber, userId: stri
   if (changed) writeMap(map);
 }
 
+function slotFromParam(value: string | null): ActiveAccountNumber | null {
+  if (!value) return null;
+  const slot = Number(value);
+  return slot >= 1 && slot <= MAX_ACCOUNTS ? (slot as ActiveAccountNumber) : null;
+}
+
+/**
+ * A conexão recém-concluída anota o slot na aba (`rea.just-connected-slot`): se a
+ * página recarregar antes do settle reescrever a URL, a raiz retoma essa conta
+ * em vez de reabrir o QR de quem acabou de entrar.
+ */
+function resumeJustConnected(url: URL): void {
+  if (url.searchParams.has(CURRENT_ACCOUNT_QUERY_PARAM)) return;
+  let slot: ActiveAccountNumber | null = null;
+  try {
+    const at = Number(window.sessionStorage.getItem(JUST_CONNECTED_KEY));
+    if (!at || Date.now() - at > JUST_CONNECTED_TTL) return;
+    slot = slotFromParam(window.sessionStorage.getItem(JUST_CONNECTED_SLOT_KEY));
+  } catch {
+    return;
+  }
+  if (slot === null) return;
+
+  url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, String(slot));
+  setCurrentAccount(slot);
+  apiManagerProxy.getTabState().accountNumber = slot;
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
 /**
  * Roda no import (antes do boot do app): `/@username` vira a query de conta.
- * O caminho fica; slug desconhecido e sem `?au` volta para a raiz (login).
+ * O caminho fica; conta não encontrada volta para a raiz (login).
  *
- * A conta é resolvida pelo **userId** (`?au=`, que o CRM manda, ou o userId
- * guardado no mapa) consultando os slots do navegador (`localStorage.accountN`)
- * — nunca pelo slot que o mapa dizia: o mapa pode estar velho (conta conectada
- * antes dos slots mudarem de lugar) e era isso que fazia duas abas de contas
- * diferentes abrirem a mesma conta. `?au` sem sessão neste navegador cai na
- * raiz (login) em vez de abrir a conta errada.
+ * A conta é resolvida nesta ordem: `?au` do CRM → `id<userId>` do slug → o
+ * userId do mapa, todos conferidos nos slots do navegador (`localStorage
+ * .accountN`); depois o `?account=N` que a própria URL já carrega. O `?account`
+ * por último é o que sobrevive a qualquer recarga: não depende do mapa nem da
+ * leitura dos slots, que falha com armazenamento cifrado. Um `?au` explícito
+ * que não existe neste navegador cai na raiz em vez de abrir a conta errada.
  *
  * A conta é fixada aqui também (`setCurrentAccount`): o proxy do app lê a
  * conta na sua própria inicialização, que acontece antes deste módulo (o fork
@@ -112,20 +166,36 @@ export function applyAccountPathToBoot(): void {
   const slug = currentPathSlug();
   const requestedUserId = url.searchParams.get('au') || '';
   if (!slug) {
-    // A raiz não abre conta: um `au` solto não tem para onde ir.
+    // A raiz não abre conta por slug: um `au` solto não tem para onde ir.
     if (requestedUserId) {
       url.searchParams.delete('au');
       window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
+    resumeJustConnected(url);
     return;
   }
 
   const entry = readMap()[slug];
-  const userId = requestedUserId || entry?.userId || '';
-  const resolved = userId ? slotOfUserId(userId) : null;
-  // Pedido explícito do CRM (au) e a conta não está logada aqui: raiz = login.
-  // Sem pedido, o slot do mapa ainda serve de palpite se a varredura local
-  // não enxergar os slots (storage cifrado com senha).
+  const urlSlot = slotFromParam(url.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM));
+
+  let userId = requestedUserId;
+  if (!userId) {
+    const idSlug = ID_SLUG.exec(slug);
+    if (idSlug) userId = idSlug[1];
+  }
+  let resolved = userId ? slotOfUserId(userId) : null;
+  if (!resolved && entry?.userId) {
+    userId = entry.userId;
+    resolved = slotOfUserId(userId);
+  }
+
+  // A URL já conhece o slot: só um `au` explícito de outra conta a desmente.
+  if (!resolved && urlSlot !== null && (!requestedUserId || userIdOfSlot(urlSlot) === requestedUserId)) {
+    resolved = urlSlot;
+  }
+
+  // Palpite do mapa quando a varredura não enxerga os slots (storage cifrado):
+  // então é a única pista que sobrou além da própria URL.
   const slot = resolved ?? (requestedUserId ? null : entry?.slot ?? null);
 
   if (slot === null) {
@@ -138,7 +208,8 @@ export function applyAccountPathToBoot(): void {
     return;
   }
 
-  if (resolved) recordSlug(slug, resolved, userId);
+  // O mapa só recebe o que foi conferido num slot: slot adivinhado não vira mapa.
+  if (userId && slotOfUserId(userId) === slot) recordSlug(slug, slot, userId);
 
   if (slot === 1) url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
   else url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, String(slot));
@@ -152,9 +223,22 @@ export function applyAccountPathToBoot(): void {
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
-/** Refixa a URL visível em /@username (tira o ?account=N transitório do boot). */
-export function settleUrl(slug: string): void {
+/**
+ * Fixa a URL visível em `/@username`, mantendo `?account=N` (N > 1): é o slot na
+ * URL que garante que uma recarga abra a mesma conta, mesmo que o mapa slug→slot
+ * se perca ou os slots não possam ser lidos (armazenamento cifrado com senha).
+ */
+export function settleUrl(slug: string, accountNumber: ActiveAccountNumber): void {
   const url = new URL(window.location.href);
-  if (url.pathname === `/@${slug}` && !url.searchParams.has(CURRENT_ACCOUNT_QUERY_PARAM)) return;
-  window.history.replaceState(null, '', `/@${slug}${url.hash}`);
+  const slot = getValidatedAccount(accountNumber);
+  const wanted = slot > 1 ? String(slot) : null;
+  const pathname = `/@${slug}`;
+  if (url.pathname === pathname && url.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM) === wanted) {
+    return;
+  }
+
+  url.pathname = pathname;
+  if (wanted) url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, wanted);
+  else url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
