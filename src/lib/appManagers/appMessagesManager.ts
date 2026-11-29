@@ -11425,6 +11425,12 @@ export class AppMessagesManager extends AppManager {
     // * temporary save the message for info (peerId, reply mids...)
     this.saveMessages([message], {storage: this.createMessageStorage(peerId, 'history')});
 
+    // * painel Nexo: mensagem nova numa conversa direta (entrada ou eco da
+    // * saída, inclusive enviada pelo celular), para o CRM/IA acompanharem
+    if(!isLocalThreadUpdate && peerId.isUser() && message._ === 'message') {
+      this.rootScope.dispatchEvent('rea_message_new', {peerId, message});
+    }
+
     // * check if sent message is already in storage
     // const oldMessage = this.getMessageFromStorage(storage, message.mid);
     // if(

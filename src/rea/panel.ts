@@ -1,6 +1,8 @@
 import {
   CRM_URL,
+  addContactMemory,
   clearSession,
+  deleteContactMemory,
   getSession,
   loadAgentPanel,
   loadFan,
@@ -12,6 +14,7 @@ import {
   sendPpv,
   sendPpvUpload,
   setMode,
+  uploadChatMedia,
   type ReaAgentPanel,
   type ReaAgentPatch,
   type ReaFan,
@@ -55,10 +58,13 @@ type PanelState = {
   ppvTag: string;
   ppvPrice: string;
   ppvCurrency: string;
-  ppvMethodId: string;
+  ppvPaymentData: string;
+  ppvPaymentInstructions: string;
   ppvCaption: string;
   ppvButtonOn: boolean;
   ppvButtonText: string;
+  mediaFile: File | null;
+  mediaCaption: string;
   linkTarget: string;
   linkNote: string;
   agentPanel: ReaAgentPanel | null;
@@ -84,10 +90,13 @@ const state: PanelState = {
   ppvTag: '',
   ppvPrice: '',
   ppvCurrency: 'MXN',
-  ppvMethodId: '',
+  ppvPaymentData: '',
+  ppvPaymentInstructions: '',
   ppvCaption: '',
   ppvButtonOn: true,
   ppvButtonText: '',
+  mediaFile: null,
+  mediaCaption: '',
   linkTarget: '',
   linkNote: '',
   agentPanel: null,
@@ -395,10 +404,26 @@ function renderSales(): string {
 
 function renderMedia(): string {
   const library = (state.fan?.media?.library ?? []).filter((item) => item.url || item.blurredUrl);
+  const uploadBlock = `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Enviar do PC</h3>
+      <input class="rea-file" type="file" data-field="media-file">
+      <p class="rea-empty">${
+        state.mediaFile ? `Selecionado: ${esc(state.mediaFile.name)}` : 'Foto, vídeo ou documento.'
+      }</p>
+      <div class="rea-field">
+        <label for="rea-media-caption">Legenda (opcional)</label>
+        <input id="rea-media-caption" type="text" maxlength="400" data-field="media-caption" value="${esc(state.mediaCaption)}">
+      </div>
+      <button type="button" class="rea-btn is-primary is-block" data-action="media:upload" ${state.busy || !state.mediaFile ? 'disabled' : ''}>
+        ${state.busy ? 'Enviando…' : 'Enviar arquivo'}
+      </button>
+    </div>`;
   if (!library.length) {
-    return '<p class="rea-empty">Nenhuma mídia recente na biblioteca do CRM.</p>';
+    return `${uploadBlock}<p class="rea-empty">Nenhuma mídia recente na biblioteca do CRM.</p>`;
   }
   return `
+    ${uploadBlock}
     <div class="rea-section">
       <h3 class="rea-section-title">Últimas mídias do Vault</h3>
       <div class="rea-media-grid">
@@ -423,7 +448,6 @@ function renderPpvTab(): string {
     return '<p class="rea-empty">Seu perfil não tem permissão para enviar conteúdo pago.</p>';
   }
   const paid = state.fan?.media?.paid ?? [];
-  const methods = state.fan?.methods ?? [];
   const paymentStatus = conversation()?.paymentStatus ?? null;
   const gallery =
     state.ppvSource === 'catalog'
@@ -444,20 +468,16 @@ function renderPpvTab(): string {
   const currencyOptions = CURRENCIES.map(
     (code) => `<option value="${code}"${state.ppvCurrency === code ? ' selected' : ''}>${code}</option>`,
   ).join('');
-  const methodOptions = methods
-    .map(
-      (method) =>
-        `<option value="${esc(method.id)}"${state.ppvMethodId === method.id ? ' selected' : ''}>${esc(method.name)} (${esc(method.currency)})</option>`,
-    )
-    .join('');
   const paymentBlock = state.ppvButtonOn
     ? `
       <div class="rea-field">
-        <label for="rea-ppv-method">Forma de pagamento</label>
-        <select id="rea-ppv-method" data-field="ppv-method">
-          <option value=""${state.ppvMethodId ? '' : ' selected'}>Padrão da mídia</option>
-          ${methodOptions}
-        </select>
+        <label for="rea-ppv-payment-data">Dados de pagamento do botão</label>
+        <textarea id="rea-ppv-payment-data" data-field="ppv-payment-data" placeholder="Pix, Nequi, Zelle, link…">${esc(state.ppvPaymentData)}</textarea>
+        <p class="rea-empty">Sai quando o lead toca em “Já paguei”. Não depende de gateway.</p>
+      </div>
+      <div class="rea-field">
+        <label for="rea-ppv-payment-instructions">Instruções extras (opcional)</label>
+        <input id="rea-ppv-payment-instructions" type="text" maxlength="500" data-field="ppv-payment-instructions" value="${esc(state.ppvPaymentInstructions)}" placeholder="ex.: envie o comprovante por aqui">
       </div>
       <div class="rea-field">
         <label for="rea-ppv-button-text">Texto do botão</label>
@@ -568,6 +588,35 @@ function renderAgentTab(): string {
     )
     .join('');
   const iaActive = conversation()?.mode === 'ai';
+  const usage = panelData.usage;
+  const memories = state.fan?.memories ?? [];
+  const usageBlock = usage
+    ? `<div class="rea-section">
+        <h3 class="rea-section-title">Consumo da IA do workspace</h3>
+        <div class="rea-metrics">
+          <div class="rea-metric"><strong>${esc(String(usage.calls))}</strong><span>chamadas</span></div>
+          <div class="rea-metric"><strong>${esc(String(usage.tokens))}</strong><span>tokens</span></div>
+          <div class="rea-metric"><strong>${esc(usd(Math.round(usage.costMicros / 10_000)))}</strong><span>custo</span></div>
+        </div>
+      </div>`
+    : '';
+  const memoryBlock = `<div class="rea-section">
+    <h3 class="rea-section-title">Memória da IA sobre este lead</h3>
+    <div class="rea-chips">${
+      memories.length
+        ? memories
+            .map(
+              (memory) =>
+                `<span class="rea-chip">${esc(memory.content)}<button type="button" data-action="memory:remove:${esc(memory.id)}" aria-label="Remover memória" ${state.busy ? 'disabled' : ''}>×</button></span>`,
+            )
+            .join('')
+        : '<span class="rea-chip">nada salvo ainda</span>'
+    }</div>
+    <div class="rea-row" style="margin-top:8px">
+      <input type="text" maxlength="1000" data-field="memory-input" placeholder="Ex.: fala espanhol, prefere vídeos…" style="flex:1">
+      <button type="button" class="rea-btn" data-action="memory:add" ${state.busy ? 'disabled' : ''}>Adicionar</button>
+    </div>
+  </div>`;
   return `
     <div class="rea-section">
       <div class="rea-field">
@@ -629,7 +678,9 @@ function renderAgentTab(): string {
       <button type="button" class="rea-btn is-primary is-block" data-action="agent:save" ${state.busy ? 'disabled' : ''}>
         ${state.busy ? 'Salvando…' : 'Salvar agente'}
       </button>
-    </div>`;
+    </div>
+    ${memoryBlock}
+    ${usageBlock}`;
 }
 
 function renderLinkModal(): string {
@@ -757,10 +808,8 @@ async function refresh(): Promise<void> {
     if (fan.lead) {
       const currency = fan.ppv?.items[0]?.currency;
       const paidMedia = fan.media?.paid.find((item) => item.id === state.ppvMediaId);
-      if (!state.ppvMethodId && fan.methods?.[0]) state.ppvMethodId = fan.methods[0].id;
       if (paidMedia?.defaultCurrency) state.ppvCurrency = paidMedia.defaultCurrency;
       else if (currency) state.ppvCurrency = currency;
-      else if (fan.methods?.[0]) state.ppvCurrency = fan.methods[0].currency;
     }
   } catch (error) {
     state.fan = null;
@@ -791,6 +840,10 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo): void {
   state.ppvPrice = '';
   state.ppvCaption = '';
   state.ppvButtonText = '';
+  state.ppvPaymentData = '';
+  state.ppvPaymentInstructions = '';
+  state.mediaFile = null;
+  state.mediaCaption = '';
   state.agentPanel = null;
   state.agentDraft = null;
   state.agentLoading = false;
@@ -840,6 +893,8 @@ async function takeOver(mode: 'human' | 'ai'): Promise<void> {
   } catch (error) {
     state.error = error instanceof Error ? error.message : 'Falha ao alterar a conversa';
   } finally {
+    // sem isto o painel ficava preso em "Salvando…" depois de assumir/devolver
+    state.busy = false;
     await refresh();
   }
 }
@@ -857,6 +912,31 @@ async function sendLibraryMedia(mediaId: string): Promise<void> {
   await mutate(async () => {
     await sendMessage(state.peerId!, { mediaId });
   }, 'Mídia enviada ao Telegram.');
+}
+
+async function uploadMediaFromPc(): Promise<void> {
+  if (!state.peerId || !state.mediaFile) return;
+  await mutate(async () => {
+    await uploadChatMedia(state.peerId!, state.mediaFile!, state.mediaCaption);
+    state.mediaFile = null;
+    state.mediaCaption = '';
+  }, 'Arquivo enviado ao Telegram.');
+}
+
+function addMemory(): void {
+  const input = panel?.querySelector('[data-field="memory-input"]') as HTMLInputElement | null;
+  const content = (input?.value ?? '').trim();
+  if (!state.peerId || !content) return;
+  void mutate(async () => {
+    await addContactMemory(state.peerId!, content);
+  }, 'Memória da IA adicionada.');
+}
+
+async function removeMemory(memoryId: string): Promise<void> {
+  if (!state.peerId || !memoryId) return;
+  await mutate(async () => {
+    await deleteContactMemory(state.peerId!, memoryId);
+  }, 'Memória removida.');
 }
 
 function addTag(): void {
@@ -921,7 +1001,8 @@ async function submitPpv(): Promise<void> {
   const title = state.ppvTitle.trim();
   const buttonOn = state.ppvButtonOn;
   const buttonText = state.ppvButtonText.trim();
-  const methodId = buttonOn ? state.ppvMethodId || undefined : undefined;
+  const paymentData = state.ppvPaymentData.trim();
+  const paymentInstructions = state.ppvPaymentInstructions.trim();
   const peerId = state.peerId;
   state.error = null;
   state.notice = null;
@@ -934,9 +1015,9 @@ async function submitPpv(): Promise<void> {
       for (const file of state.ppvFiles) form.append('file', file);
       form.set('priceCents', String(priceCents));
       form.set('currency', state.ppvCurrency);
-      if (methodId) form.set('paymentMethodId', methodId);
-      else if (buttonOn) throw new Error('Escolha a forma de pagamento do botão.');
       if (!buttonOn) form.set('noPayment', 'true');
+      if (buttonOn && paymentData) form.set('paymentData', paymentData);
+      if (buttonOn && paymentInstructions) form.set('paymentInstructions', paymentInstructions);
       if (caption) form.set('caption', caption);
       if (title) form.set('title', title);
       if (state.ppvTag.trim()) form.set('tag', state.ppvTag.trim());
@@ -949,7 +1030,8 @@ async function submitPpv(): Promise<void> {
         mediaId: state.ppvMediaId,
         priceCents,
         currency: state.ppvCurrency,
-        paymentMethodId: methodId,
+        paymentData: buttonOn ? paymentData || undefined : undefined,
+        paymentInstructions: buttonOn ? paymentInstructions || undefined : undefined,
         productName: title || undefined,
         unlockButtonText: buttonText || undefined,
         noPayment: buttonOn ? undefined : true,
@@ -1202,6 +1284,12 @@ export function mountPanel(): void {
       void submitLink();
     } else if (action.startsWith('media:send:')) {
       void sendLibraryMedia(action.slice(11));
+    } else if (action === 'media:upload') {
+      void uploadMediaFromPc();
+    } else if (action === 'memory:add') {
+      addMemory();
+    } else if (action.startsWith('memory:remove:')) {
+      void removeMemory(action.slice(14));
     }
   });
 
@@ -1215,6 +1303,9 @@ export function mountPanel(): void {
     else if (field === 'ppv-title') state.ppvTitle = value;
     else if (field === 'ppv-tag') state.ppvTag = value;
     else if (field === 'ppv-button-text') state.ppvButtonText = value;
+    else if (field === 'ppv-payment-data') state.ppvPaymentData = value;
+    else if (field === 'ppv-payment-instructions') state.ppvPaymentInstructions = value;
+    else if (field === 'media-caption') state.mediaCaption = value;
     else if (field === 'link-note') state.linkNote = value;
     else if (draft && field === 'agent-prompt') draft.systemPrompt = value;
     else if (draft && field === 'agent-model') draft.model = value;
@@ -1231,8 +1322,11 @@ export function mountPanel(): void {
     if (!field) return;
     if (field === 'stage') saveStage(inputValue(element));
     else if (field === 'ppv-currency') state.ppvCurrency = inputValue(element);
-    else if (field === 'ppv-method') state.ppvMethodId = inputValue(element);
-    else if (field === 'link-target') state.linkTarget = inputValue(element);
+    else if (field === 'media-file') {
+      const input = element as HTMLInputElement;
+      state.mediaFile = input.files?.[0] ?? null;
+      render();
+    } else if (field === 'link-target') state.linkTarget = inputValue(element);
     else if (field === 'agent-pick') {
       const picked = inputValue(element);
       if (state.agentPanel) {
@@ -1252,6 +1346,9 @@ export function mountPanel(): void {
     if (field === 'tag-input') {
       event.preventDefault();
       addTag();
+    } else if (field === 'memory-input') {
+      event.preventDefault();
+      addMemory();
     }
   });
 

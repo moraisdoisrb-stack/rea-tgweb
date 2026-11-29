@@ -2,7 +2,10 @@
  * Ponte do painel Nexo com o CRM, dentro do cliente Telegram.
  * - Ticket vem por `?rea=` (2 min) e é trocado por um token de sessão.
  * - O token não dá acesso ao Telegram: a sessão MTProto continua só no navegador.
+ * - A conta ativa (`myId`) viaja em toda chamada: o CRM tem uma conta por slot.
  */
+import appImManager from '@lib/appImManager';
+
 export type ReaSession = {
   token: string;
   expiresAt: string;
@@ -111,6 +114,13 @@ export type ReaAgentPanel = {
   aiReplyDelaySeconds: number;
   conversation: { id: string; mode: string; status: string; paymentStatus: string | null } | null;
   canManage: boolean;
+  usage: ReaUsage | null;
+};
+
+export type ReaUsage = {
+  calls: number;
+  tokens: number;
+  costMicros: number;
 };
 
 export type ReaAgentPatch = {
@@ -249,7 +259,13 @@ export async function exchangeTicket(ticket: string): Promise<ReaSession | null>
   }
 }
 
-async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000): Promise<T> {
+/** Conta Telegram logada nesta aba (userId numérico como texto). */
+export function currentAccountUserId(): string | null {
+  const myId = appImManager.myId;
+  return myId ? String(myId) : null;
+}
+
+async function reaFetchResponse(path: string, init?: RequestInit, timeoutMs = 30_000): Promise<Response> {
   const current = await ensureReaSession();
   if (!current) throw new Error('Abra esta página pelo botão Telegram no Nexo');
   const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
@@ -257,9 +273,8 @@ async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000)
   // "Enviando…" para sempre; o abort devolve o controle com a causa.
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
   try {
-    response = await fetch(`${CRM_URL}${path}`, {
+    return await fetch(`${CRM_URL}${path}`, {
       ...init,
       headers: {
         ...(init?.body && !isForm ? { 'content-type': 'application/json' } : {}),
@@ -277,6 +292,10 @@ async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000)
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000): Promise<T> {
+  const response = await reaFetchResponse(path, init, timeoutMs);
   if (response.status === 401) {
     clearSession();
     throw new Error('Sessão expirada. Abra de novo pelo Nexo.');
@@ -288,12 +307,22 @@ async function reaFetch<T>(path: string, init?: RequestInit, timeoutMs = 30_000)
   return data as T;
 }
 
+function accountQuery(): string {
+  const accountUserId = currentAccountUserId();
+  return accountUserId ? `&accountUserId=${encodeURIComponent(accountUserId)}` : '';
+}
+
+function accountBody(): { accountUserId?: string } {
+  const accountUserId = currentAccountUserId();
+  return accountUserId ? { accountUserId } : {};
+}
+
 function peerQuery(peerId: string): string {
   return `peerId=${encodeURIComponent(peerId)}`;
 }
 
 export function loadFan(peerId: string): Promise<ReaFan> {
-  return reaFetch(`/api/rea/fan?${peerQuery(peerId)}`);
+  return reaFetch(`/api/rea/fan?${peerQuery(peerId)}${accountQuery()}`);
 }
 
 export function saveLead(
@@ -305,7 +334,7 @@ export function saveLead(
     profile?: Record<string, string | null>;
   },
 ): Promise<{ lead: Partial<ReaLead> }> {
-  return reaFetch(`/api/rea/fan?${peerQuery(peerId)}`, {
+  return reaFetch(`/api/rea/fan?${peerQuery(peerId)}${accountQuery()}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   });
@@ -317,7 +346,7 @@ export function sendMessage(
 ): Promise<ReaResult> {
   return reaFetch('/api/rea/panel/message', {
     method: 'POST',
-    body: JSON.stringify({ peerId, ...input, idempotencyKey: crypto.randomUUID() }),
+    body: JSON.stringify({ peerId, ...input, ...accountBody(), idempotencyKey: crypto.randomUUID() }),
   });
 }
 
@@ -328,6 +357,8 @@ export function sendPpv(
     priceCents: number;
     currency: string;
     paymentMethodId?: string;
+    paymentData?: string;
+    paymentInstructions?: string;
     ctaText?: string;
     productName?: string;
     unlockButtonText?: string;
@@ -336,7 +367,7 @@ export function sendPpv(
 ): Promise<{ offerId: string; priceLabel: string }> {
   return reaFetch('/api/rea/panel/ppv', {
     method: 'POST',
-    body: JSON.stringify({ peerId, ...input }),
+    body: JSON.stringify({ peerId, ...input, ...accountBody() }),
   });
 }
 
@@ -346,12 +377,12 @@ export function markLeadPaid(peerId: string): Promise<{
 }> {
   return reaFetch('/api/rea/panel/paid', {
     method: 'POST',
-    body: JSON.stringify({ peerId }),
+    body: JSON.stringify({ peerId, ...accountBody() }),
   });
 }
 
 export function loadAgentPanel(peerId: string): Promise<ReaAgentPanel> {
-  return reaFetch(`/api/rea/panel/agent?${peerQuery(peerId)}`);
+  return reaFetch(`/api/rea/panel/agent?${peerQuery(peerId)}${accountQuery()}`);
 }
 
 export function saveAgentConfig(input: {
@@ -367,6 +398,8 @@ export function saveAgentConfig(input: {
 
 export function sendPpvUpload(peerId: string, form: FormData): Promise<{ offerId: string; priceLabel: string }> {
   form.set('peerId', peerId);
+  const accountUserId = currentAccountUserId();
+  if (accountUserId) form.set('accountUserId', accountUserId);
   return reaFetch('/api/rea/panel/ppv-upload', { method: 'POST', body: form }, 120_000);
 }
 
@@ -376,7 +409,7 @@ export function sendPaymentLink(
 ): Promise<ReaResult> {
   return reaFetch('/api/rea/panel/link', {
     method: 'POST',
-    body: JSON.stringify({ peerId, ...input, idempotencyKey: crypto.randomUUID() }),
+    body: JSON.stringify({ peerId, ...input, ...accountBody(), idempotencyKey: crypto.randomUUID() }),
   });
 }
 
@@ -386,7 +419,7 @@ export function setMode(
 ): Promise<{ conversation: { mode: 'ai' | 'human'; status: string; assignedName: string | null } }> {
   return reaFetch('/api/rea/takeover', {
     method: 'POST',
-    body: JSON.stringify({ peerId, mode }),
+    body: JSON.stringify({ peerId, mode, ...accountBody() }),
   });
 }
 
@@ -404,5 +437,116 @@ export function registerAccount(profile: ReaAccountProfile): Promise<{
   return reaFetch('/api/rea/account', {
     method: 'POST',
     body: JSON.stringify(profile),
+  });
+}
+
+/** Sobe um arquivo do PC para a biblioteca e já o enfileira na conversa. */
+export function uploadChatMedia(
+  peerId: string,
+  file: File,
+  caption?: string,
+): Promise<{ media: { id: string; title: string; type: string }; message: unknown }> {
+  const form = new FormData();
+  form.set('peerId', peerId);
+  form.set('file', file);
+  const accountUserId = currentAccountUserId();
+  if (accountUserId) form.set('accountUserId', accountUserId);
+  if (caption?.trim()) form.set('caption', caption.trim());
+  return reaFetch('/api/rea/panel/upload', { method: 'POST', body: form }, 120_000);
+}
+
+export function addContactMemory(peerId: string, content: string): Promise<unknown> {
+  return reaFetch('/api/rea/panel/memory', {
+    method: 'POST',
+    body: JSON.stringify({ peerId, content, ...accountBody() }),
+  });
+}
+
+export function deleteContactMemory(peerId: string, memoryId: string): Promise<unknown> {
+  return reaFetch('/api/rea/panel/memory', {
+    method: 'DELETE',
+    body: JSON.stringify({ peerId, memoryId, ...accountBody() }),
+  });
+}
+
+export type ReaOutboxMediaPayload = {
+  kind: 'image' | 'animation' | 'video' | 'audio' | 'document';
+  fileName: string;
+  mimeType: string;
+  title?: string | null;
+  albumKey?: string | null;
+  albumIndex?: number | null;
+  albumCount?: number | null;
+  deleteProviderMessageIds?: string[];
+};
+
+export type ReaOutboxItem = {
+  id: string;
+  peerId: string;
+  body: string | null;
+  media: ReaOutboxMediaPayload | null;
+  replyToProviderId: string | null;
+  createdAt: string;
+  attempts: number;
+};
+
+export type ReaOutboxAck = {
+  id: string;
+  status: 'sent' | 'failed';
+  providerMessageId?: string | null;
+  error?: string | null;
+};
+
+/** Pede ao CRM as mensagens que esta conta deve entregar pelo Telegram Web. */
+export async function claimOutbox(limit = 10): Promise<{ accountId: string; items: ReaOutboxItem[] }> {
+  const accountUserId = currentAccountUserId();
+  if (!accountUserId) return { accountId: '', items: [] };
+  return reaFetch(
+    '/api/rea/telegram/outbox',
+    { method: 'POST', body: JSON.stringify({ accountUserId, limit }) },
+    15_000,
+  );
+}
+
+export function ackOutbox(results: ReaOutboxAck[]): Promise<{ ok: boolean }> {
+  const accountUserId = currentAccountUserId();
+  return reaFetch('/api/rea/telegram/ack', {
+    method: 'POST',
+    body: JSON.stringify({ accountUserId, results }),
+  });
+}
+
+/** Baixa do CRM a mídia de uma mensagem da fila (bytes da foto/vídeo). */
+export async function fetchOutboxMedia(messageId: string): Promise<Blob> {
+  const accountUserId = currentAccountUserId();
+  const response = await reaFetchResponse(
+    `/api/rea/telegram/media/${encodeURIComponent(messageId)}?accountUserId=${encodeURIComponent(accountUserId ?? '')}`,
+    undefined,
+    60_000,
+  );
+  if (!response.ok) throw new Error(`Mídia indisponível (${response.status})`);
+  return response.blob();
+}
+
+export type ReaTelegramEvent = {
+  direction: 'in' | 'out';
+  providerMessageId: string;
+  peerId: string;
+  text?: string | null;
+  mediaKind?: string | null;
+  mediaFileName?: string | null;
+  mediaMimeType?: string | null;
+  replyToProviderId?: string | null;
+  senderName?: string | null;
+  senderUsername?: string | null;
+  sentAt?: string | null;
+};
+
+/** Avisa o CRM do que chegou/saiu no Telegram; a IA responde pelo mesmo canal. */
+export function ingestTelegram(messages: ReaTelegramEvent[]): Promise<unknown> {
+  const accountUserId = currentAccountUserId();
+  return reaFetch('/api/rea/telegram/ingest', {
+    method: 'POST',
+    body: JSON.stringify({ accountUserId, messages }),
   });
 }

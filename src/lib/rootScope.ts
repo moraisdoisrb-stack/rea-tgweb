@@ -86,6 +86,7 @@ export type BroadcastEvents = {
 
 
   'history_append': {storageKey: MessagesStorageKey, message: MyMessage},
+  'rea_message_new': {peerId: PeerId, message: MyMessage},
   'history_update': {storageKey: MessagesStorageKey, message: MyMessage, tempId?: number, sequential?: boolean},
   'history_reply_markup': {peerId: PeerId},
   'history_multiappend': MyMessage,

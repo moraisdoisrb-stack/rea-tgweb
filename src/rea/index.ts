@@ -13,6 +13,7 @@ import {
   slugFor,
 } from './accountUrl';
 import { ensureReaSession, exchangeTicket, registerAccount, setConnectKey } from './bridge';
+import { startReaDelivery } from './delivery';
 import { mountPanel, setPeer, setAccountLabel, type ReaPeerInfo } from './panel';
 
 // Antes do boot do app: /@username vira a conta certa (?account=N).
@@ -222,12 +223,12 @@ async function settleActiveAccount(force = false): Promise<void> {
 }
 
 function watchAccountRegistration(): void {
-  void tryRegisterAccount();
+  void tryRegisterAccount().then(() => startReaDelivery());
   void settleActiveAccount();
   const timer = window.setInterval(() => {
     // * a URL da conta vale sem sessão do CRM; o registro decide sozinho
     void settleActiveAccount();
-    void tryRegisterAccount();
+    void tryRegisterAccount().then(() => startReaDelivery());
   }, 3000);
   rootScope.addEventListener('account_switched', ({ to }) => {
     // Uma conta entrou nesta aba: a raiz deixou de ser só o QR. Anota o slot
@@ -249,6 +250,7 @@ function watchAccountRegistration(): void {
     void (async () => {
       await tryRegisterAccount();
       await settleActiveAccount(true);
+      await startReaDelivery();
     })();
   });
   const settleWhenAuthClosed = window.setInterval(() => {
