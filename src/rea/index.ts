@@ -26,11 +26,21 @@ type AccountIdentity = {
   phone: string | null;
 };
 
-function currentPeerId(): string | null {
-  const chat = appImManager.chat;
-  const peerId = chat?.peerId;
-  if (!peerId || !peerId.isUser()) return null;
-  return String(peerId.toUserId());
+type PeerTarget = { id: string; isUser: boolean };
+
+/**
+ * O painel também vive em grupos e canais: lá ele oferece chamada/live nativas
+ * do Telegram, que não dependem de lead nem da sessão do motor do CRM.
+ */
+function peerTarget(peerId: PeerId | null | undefined): PeerTarget | null {
+  if (!peerId) return null;
+  return peerId.isUser()
+    ? { id: String(peerId.toUserId()), isUser: true }
+    : { id: String(peerId.toChatId()), isUser: false };
+}
+
+function currentPeer(): PeerTarget | null {
+  return peerTarget(appImManager.chat?.peerId);
 }
 
 function stripTicketParam(): void {
@@ -81,11 +91,29 @@ async function loadPeerInfo(peerId: string): Promise<ReaPeerInfo | null> {
   }
 }
 
-async function followPeer(peerId: string | null): Promise<void> {
-  setPeer(peerId);
-  if (!peerId) return;
-  const info = await loadPeerInfo(peerId);
-  if (info && currentPeerId() === peerId) setPeer(peerId, info);
+async function loadChatInfo(chatId: string): Promise<ReaPeerInfo | null> {
+  try {
+    const numericChatId = Number(chatId);
+    if (!Number.isFinite(numericChatId)) return null;
+    const chat = (await appImManager.managers.appChatsManager.getChat(numericChatId)) as
+      | { title?: string; username?: string }
+      | undefined;
+    if (!chat) return null;
+    return {
+      name: chat.title || 'Chat do Telegram',
+      username: chat.username ?? null,
+      photoUrl: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function followPeer(peer: PeerTarget | null): Promise<void> {
+  setPeer(peer?.id ?? null, undefined, peer?.isUser ?? null);
+  if (!peer) return;
+  const info = peer.isUser ? await loadPeerInfo(peer.id) : await loadChatInfo(peer.id);
+  if (info && currentPeer()?.id === peer.id) setPeer(peer.id, info, peer.isUser);
 }
 
 async function readAccount(peerId: number | string): Promise<AccountIdentity | null> {
@@ -373,11 +401,10 @@ async function boot(): Promise<void> {
 
   mountPanel();
   watchTabTitle();
-  void followPeer(currentPeerId());
+  void followPeer(currentPeer());
   watchAccountRegistration();
   appImManager.addEventListener('peer_changed', (chat) => {
-    const peerId = chat?.peerId;
-    void followPeer(peerId && peerId.isUser() ? String(peerId.toUserId()) : null);
+    void followPeer(peerTarget(chat?.peerId));
   });
 }
 

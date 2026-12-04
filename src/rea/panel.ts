@@ -24,6 +24,7 @@ import {
   type ReaFan,
   type ReaLivePanel,
 } from './bridge';
+import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
 import logoUrl from './nexo-fingerprint.svg';
 import './panel.scss';
 
@@ -49,6 +50,8 @@ type PanelState = {
   open: boolean;
   tab: Tab;
   peerId: string | null;
+  /** null = ainda não identificado; false = grupo/canal (sem lead no CRM). */
+  peerIsUser: boolean | null;
   info: ReaPeerInfo | null;
   fan: ReaFan | null;
   loading: boolean;
@@ -88,6 +91,7 @@ const state: PanelState = {
   open: false,
   tab: 'info',
   peerId: null,
+  peerIsUser: null,
   info: null,
   fan: null,
   loading: false,
@@ -233,6 +237,11 @@ const TABS: [Tab, string][] = [
 
 function renderTabs(): void {
   if (!tabsHost) return;
+  // Grupo/canal não tem lead: o quadro mostra só a aba de chamada/transmissão.
+  if (state.peerIsUser === false) {
+    tabsHost.innerHTML = '<button type="button" class="rea-tab is-active" data-action="tab:live">Live e chamada</button>';
+    return;
+  }
   tabsHost.innerHTML = TABS.map(
     ([key, label]) =>
       `<button type="button" class="rea-tab${state.tab === key ? ' is-active' : ''}" data-action="tab:${key}">${label}</button>`,
@@ -518,8 +527,35 @@ function renderCallSection(): string {
     </div>`;
 }
 
+/** Grupo/canal: chamada e live nativas do Telegram, sem depender do CRM. */
+function renderTelegramChatSection(): string {
+  const isChannel = Boolean(appImManager.chat?.isChannel);
+  const name = state.info?.name ?? (isChannel ? 'este canal' : 'este grupo');
+  const rtmp = IS_LIVE_STREAM_SUPPORTED
+    ? `<button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="native:rtmp" ${state.liveBusy ? 'disabled' : ''}>
+        Transmitir com RTMP (Telegram)
+      </button>
+      <p class="rea-empty">Abre a live do Telegram com URL e chave para o OBS/ffmpeg. Abaixo, o vídeo salvo é transmitido pelo motor do CRM.</p>`
+    : '<p class="rea-empty">Este navegador está sem service worker, então a live RTMP nativa do Telegram não abre aqui. Use a transmissão pelo CRM abaixo.</p>';
+  return `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Chamada e transmissão no Telegram</h3>
+      <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${state.liveBusy ? 'disabled' : ''}>
+        ${isChannel ? 'Iniciar live do Telegram no canal' : 'Iniciar videochat no grupo'}
+      </button>
+      ${rtmp}
+      <p class="rea-empty">${esc(name)} · a chamada abre pelo Telegram; a transmissão com vídeo salvo continua na seção abaixo.</p>
+    </div>`;
+}
+
+function liveActionsHeader(): string {
+  return state.peerIsUser === false ? renderTelegramChatSection() : renderCallSection();
+}
+
 function renderLiveTab(): string {
-  if (state.liveLoading && !state.live) return '<p class="rea-empty">Carregando transmissões…</p>';
+  if (state.liveLoading && !state.live) {
+    return `${liveActionsHeader()}<p class="rea-empty">Carregando transmissões…</p>`;
+  }
   const data = state.live;
   const notice = state.liveNotice
     ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.liveNotice)}</p>`
@@ -529,7 +565,7 @@ function renderLiveTab(): string {
     : '';
   if (!data) {
     return `
-      ${renderCallSection()}
+      ${liveActionsHeader()}
       <div class="rea-section">
         <h3 class="rea-section-title">Transmissão ao vivo</h3>
         ${error}
@@ -669,7 +705,7 @@ function renderLiveTab(): string {
     : '';
 
   return `
-    ${renderCallSection()}
+    ${liveActionsHeader()}
     <div class="rea-section">
       <h3 class="rea-section-title">Transmissão ao vivo</h3>
       ${notice}
@@ -965,6 +1001,23 @@ function renderModal(): string {
 
 function renderBody(): void {
   if (!content) return;
+  if (!state.peerId) {
+    content.innerHTML = '<p class="rea-empty">Abra uma conversa, grupo ou canal para abrir o painel.</p>';
+    return;
+  }
+  if (state.peerIsUser === false) {
+    // Chamada/live nativas do Telegram funcionam mesmo sem sessão do CRM.
+    if (!getSession()) {
+      content.innerHTML =
+        renderTelegramChatSection() +
+        `<p class="rea-empty">Painel do CRM desconectado. Abra esta página pelo botão <em>Telegram</em> no Nexo para transmitir vídeos salvos.</p>`;
+      return;
+    }
+    if (!state.live && !state.liveLoading && !state.liveError) void loadLive();
+    const notice = state.notice ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.notice)}</p>` : '';
+    content.innerHTML = notice + renderLiveTab() + renderModal();
+    return;
+  }
   if (!getSession()) {
     content.innerHTML = `
       <div class="rea-empty-box">
@@ -972,10 +1025,6 @@ function renderBody(): void {
         <p>Abra esta página pelo botão <em>Telegram</em> no Nexo para conectar seu login.</p>
         <a class="rea-btn" href="${CRM_URL}/login" target="_blank" rel="noreferrer">Abrir o Nexo</a>
       </div>`;
-    return;
-  }
-  if (!state.peerId) {
-    content.innerHTML = '<p class="rea-empty">Abra uma conversa direta para ver o lead.</p>';
     return;
   }
   if (state.loading) {
@@ -991,9 +1040,17 @@ function renderBody(): void {
     return;
   }
   if (!currentLead()) {
+    // Sem lead o painel ainda serve para chamada e transmissão do próprio Telegram.
+    if (state.tab === 'live') {
+      if (!state.live && !state.liveLoading && !state.liveError) void loadLive();
+      const notice = state.notice ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.notice)}</p>` : '';
+      content.innerHTML = notice + renderLiveTab() + renderModal();
+      return;
+    }
     content.innerHTML = `
       <p class="rea-empty">Este contato ainda não está no CRM.</p>
       <p class="rea-empty">A primeira mensagem recebida cria o lead automaticamente.</p>
+      <button type="button" class="rea-btn" data-action="tab:live">Abrir Live e chamada</button>
       <button type="button" class="rea-btn" data-action="refresh">Atualizar</button>`;
     return;
   }
@@ -1043,6 +1100,14 @@ async function refresh(): Promise<void> {
     render();
     return;
   }
+  if (state.peerIsUser === false) {
+    // Grupo/canal não tem lead no CRM; a aba Live carrega sozinha.
+    state.fan = null;
+    state.loading = false;
+    state.error = null;
+    render();
+    return;
+  }
   state.loading = true;
   state.error = null;
   state.notice = null;
@@ -1065,14 +1130,29 @@ async function refresh(): Promise<void> {
   }
 }
 
-export function setPeer(peerId: string | null, info?: ReaPeerInfo): void {
+export function setPeer(peerId: string | null, info?: ReaPeerInfo, isUser?: boolean): void {
   if (info) {
     state.info = info;
+    if (isUser !== undefined) state.peerIsUser = isUser;
     if (panel) render();
     return;
   }
-  if (state.peerId === peerId) return;
+  if (state.peerId === peerId) {
+    if (isUser !== undefined && state.peerIsUser !== isUser) {
+      state.peerIsUser = isUser;
+      if (panel) render();
+    }
+    return;
+  }
   state.peerId = peerId;
+  state.peerIsUser = isUser ?? null;
+  // DM abre no lead; grupo/canal abre direto na chamada/transmissão.
+  state.tab = isUser === false ? 'live' : 'info';
+  state.live = null;
+  state.liveLoading = false;
+  state.liveBusy = false;
+  state.liveNotice = null;
+  state.liveError = null;
   state.info = null;
   state.fan = null;
   state.error = null;
@@ -1464,6 +1544,54 @@ async function startVideoCall(): Promise<void> {
   render();
 }
 
+/** Videochat nativo do Telegram no grupo/canal aberto (não usa o motor do CRM). */
+async function startNativeVideoChat(): Promise<void> {
+  const peerId = appImManager.chat?.peerId;
+  if (!peerId || peerId.isUser()) {
+    state.liveError = 'Abra um grupo ou canal para iniciar o videochat.';
+    render();
+    return;
+  }
+  if (state.liveBusy) return;
+  state.liveBusy = true;
+  state.liveError = null;
+  state.liveNotice = null;
+  render();
+  try {
+    await appImManager.joinGroupCall(peerId);
+    state.liveNotice = 'Videochat do Telegram aberto neste chat.';
+  } catch (error) {
+    state.liveError =
+      error instanceof Error ? error.message : 'Falha ao abrir o videochat do Telegram';
+  } finally {
+    state.liveBusy = false;
+    render();
+  }
+}
+
+/** Live RTMP nativa do Telegram: abre URL/chave e cria a chamada no canal. */
+async function openNativeRtmp(): Promise<void> {
+  const peerId = appImManager.chat?.peerId;
+  if (!peerId || peerId.isUser()) {
+    state.liveError = 'Abra um canal para iniciar a transmissão do Telegram.';
+    render();
+    return;
+  }
+  if (!IS_LIVE_STREAM_SUPPORTED) {
+    state.liveError = 'A live RTMP nativa precisa do service worker neste navegador.';
+    render();
+    return;
+  }
+  try {
+    const { showRtmpStartStreamPopup } = await import('@components/rtmp/adminPopup');
+    showRtmpStartStreamPopup({ peerId });
+  } catch (error) {
+    state.liveError =
+      error instanceof Error ? error.message : 'Falha ao abrir a transmissão do Telegram';
+    render();
+  }
+}
+
 async function startLiveBroadcast(): Promise<void> {
   const data = state.live;
   if (!data || state.liveBusy) return;
@@ -1650,6 +1778,10 @@ export function mountPanel(): void {
       void loadLive(true);
     } else if (action === 'live:call') {
       void startVideoCall();
+    } else if (action === 'native:videochat') {
+      void startNativeVideoChat();
+    } else if (action === 'native:rtmp') {
+      void openNativeRtmp();
     } else if (action === 'live:start') {
       void startLiveBroadcast();
     } else if (action.startsWith('live:stop:')) {
