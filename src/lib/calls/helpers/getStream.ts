@@ -1,6 +1,7 @@
 import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
 import {appSettings, setAppSettings} from '@stores/appSettings';
 import {logger} from '@lib/logger';
+import {getVirtualVideoTrack} from '../../../rea/virtualCamera';
 
 const log = logger('getStream');
 
@@ -76,6 +77,34 @@ export default async function getStream(
   constraints: MediaStreamConstraints,
   muted?: boolean
 ): Promise<MediaStream> {
+  // Câmera virtual do painel: só a faixa de vídeo é trocada pelo vídeo salvo;
+  // o microfone continua sendo capturado normalmente.
+  const virtualVideo = constraints.video ? getVirtualVideoTrack() : null;
+  if(virtualVideo) {
+    try {
+      let stream: MediaStream | null = null;
+      if(constraints.audio) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({audio: constraints.audio, video: false});
+        } catch(err) {
+          const microphoneId = getRequestedDeviceId(constraints.audio);
+          if(!isMissingDeviceError(err) || !microphoneId) throw err;
+          clearStaleDeviceId('microphoneId', microphoneId);
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: stripDeviceId(constraints.audio).value,
+            video: false
+          });
+        }
+      }
+      const combined = stream ?? new MediaStream();
+      combined.addTrack(virtualVideo);
+      return applyMuted(combined, muted);
+    } catch(err) {
+      virtualVideo.stop();
+      throw err;
+    }
+  }
+
   try {
     return applyMuted(await navigator.mediaDevices.getUserMedia(constraints), muted);
   } catch(err) {

@@ -619,6 +619,13 @@ export function loadLivePanel(): Promise<ReaLivePanel> {
   return reaFetch(`/api/rea/panel/live?accountUserId=${encodeURIComponent(currentAccountUserId() ?? '')}`);
 }
 
+/** URL do vídeo salvo para usar como câmera virtual na chamada DM. */
+export async function reaMediaUrl(mediaId: string): Promise<string> {
+  const current = await ensureReaSession();
+  if (!current) throw new Error('Abra esta página pelo botão Telegram no Nexo');
+  return `${CRM_URL}/api/rea/panel/media/${encodeURIComponent(mediaId)}?token=${encodeURIComponent(current.token)}`;
+}
+
 /** Inicia a live com a configuração de vídeo salva no canal escolhido. */
 export function startReaBroadcast(input: {
   configId: string;

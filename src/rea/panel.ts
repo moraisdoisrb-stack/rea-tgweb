@@ -9,6 +9,7 @@ import {
   loadFan,
   loadLivePanel,
   markLeadPaid,
+  reaMediaUrl,
   saveAgentConfig,
   saveLead,
   sendMessage,
@@ -25,6 +26,7 @@ import {
   type ReaLivePanel,
 } from './bridge';
 import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
+import { startVirtualCamera, stopVirtualCamera } from './virtualCamera';
 import logoUrl from './nexo-fingerprint.svg';
 import './panel.scss';
 
@@ -85,6 +87,10 @@ type PanelState = {
   liveChatId: string;
   liveNotice: string | null;
   liveError: string | null;
+  /** Configuração salva usada como câmera na chamada DM (vazio = câmera real). */
+  callVirtualConfigId: string;
+  callBusy: boolean;
+  callVirtualName: string | null;
 };
 
 const state: PanelState = {
@@ -125,6 +131,9 @@ const state: PanelState = {
   liveChatId: '',
   liveNotice: null,
   liveError: null,
+  callVirtualConfigId: '',
+  callBusy: false,
+  callVirtualName: null,
 };
 
 const CURRENCIES = ['USD', 'MXN', 'COP', 'BRL', 'EUR', 'ARS', 'CLP', 'PEN'];
@@ -510,6 +519,21 @@ function crmLinks(): string {
 
 function renderCallSection(): string {
   const name = state.info?.name ?? 'o contato';
+  const configs = state.live?.configs ?? [];
+  const selected = configs.find((item) => item.id === state.callVirtualConfigId) ?? null;
+  const options = [
+    '<option value="">Câmera do navegador</option>',
+    ...configs.map(
+      (item) =>
+        `<option value="${esc(item.id)}"${item.id === state.callVirtualConfigId ? ' selected' : ''}>${esc(item.name)}</option>`,
+    ),
+  ].join('');
+  const active = state.callVirtualName
+    ? `<p class="rea-chip rea-ok" style="margin-top:8px">Câmera virtual ativa: ${esc(state.callVirtualName)}</p>
+       <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="virtual:stop">
+         Voltar à câmera real
+       </button>`
+    : '';
   return `
     <div class="rea-section">
       <h3 class="rea-section-title">Chamada de vídeo 1x1 (DM)</h3>
@@ -520,10 +544,27 @@ function renderCallSection(): string {
         </div>
         <span class="rea-badge${state.peerId ? ' is-green' : ''}">${state.peerId ? 'DM aberto' : 'sem DM'}</span>
       </div>
-      <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:call" ${state.peerId ? '' : 'disabled'}>
-        Iniciar chamada de vídeo
+      <label for="rea-call-camera" style="display:block;margin-top:10px" class="rea-empty">Câmera na chamada</label>
+      <select id="rea-call-camera" data-field="call-virtual" ${state.callBusy ? 'disabled' : ''}>${options}</select>
+      ${active}
+      <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:call" ${
+        state.peerId && !state.callBusy ? '' : 'disabled'
+      }>
+        ${
+          state.callBusy
+            ? 'Preparando…'
+            : selected
+              ? 'Iniciar chamada com vídeo salvo'
+              : 'Iniciar chamada de vídeo'
+        }
       </button>
-      <p class="rea-empty">A chamada usa a câmera ao vivo; a configuração salva vale para a transmissão.</p>
+      <p class="rea-empty">${
+        selected
+          ? 'O vídeo salvo aparece no lugar da câmera; o microfone continua sendo o seu.'
+          : configs.length
+            ? 'A chamada usa a câmera ao vivo.'
+            : 'Nenhum vídeo salvo carregado. Abra a aba Live com sessão do CRM para escolher um.'
+      }</p>
     </div>`;
 }
 
@@ -1172,6 +1213,10 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo, isUser?: bool
   state.agentPanel = null;
   state.agentDraft = null;
   state.agentLoading = false;
+  stopVirtualCamera();
+  state.callVirtualConfigId = '';
+  state.callVirtualName = null;
+  state.callBusy = false;
   if (state.open) void refresh();
   else render();
 }
@@ -1525,7 +1570,7 @@ async function loadLive(force = false, quiet = false): Promise<void> {
 }
 
 async function startVideoCall(): Promise<void> {
-  if (!state.peerId) return;
+  if (!state.peerId || state.callBusy) return;
   const userId = Number(state.peerId);
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     state.notice = 'Contato inválido para chamada de vídeo.';
@@ -1533,15 +1578,34 @@ async function startVideoCall(): Promise<void> {
     return;
   }
   const name = state.info?.name ?? 'o contato';
+  const config = state.live?.configs.find((item) => item.id === state.callVirtualConfigId) ?? null;
   state.notice = null;
+  state.callBusy = true;
+  render();
   try {
+    if (config) {
+      const url = await reaMediaUrl(config.mediaId);
+      await startVirtualCamera(url);
+      state.callVirtualName = config.name;
+    } else if (state.callVirtualName) {
+      stopVirtualCamera();
+      state.callVirtualName = null;
+    }
     await appImManager.callUser(userId, 'video');
-    state.notice = `Chamada de vídeo iniciada para ${name}.`;
+    state.notice = config
+      ? `Chamada iniciada com "${config.name}" no lugar da câmera.`
+      : `Chamada de vídeo iniciada para ${name}.`;
   } catch (error) {
+    if (config) {
+      stopVirtualCamera();
+      state.callVirtualName = null;
+    }
     state.notice =
       error instanceof Error ? error.message : 'Falha ao iniciar a chamada de vídeo';
+  } finally {
+    state.callBusy = false;
+    render();
   }
-  render();
 }
 
 /** Videochat nativo do Telegram no grupo/canal aberto (não usa o motor do CRM). */
@@ -1778,6 +1842,11 @@ export function mountPanel(): void {
       void loadLive(true);
     } else if (action === 'live:call') {
       void startVideoCall();
+    } else if (action === 'virtual:stop') {
+      stopVirtualCamera();
+      state.callVirtualName = null;
+      state.notice = 'Câmera virtual desligada; a próxima chamada usa a câmera do navegador.';
+      render();
     } else if (action === 'native:videochat') {
       void startNativeVideoChat();
     } else if (action === 'native:rtmp') {
@@ -1838,6 +1907,9 @@ export function mountPanel(): void {
       render();
     } else if (field === 'live-chat') {
       state.liveChatId = inputValue(element);
+      render();
+    } else if (field === 'call-virtual') {
+      state.callVirtualConfigId = inputValue(element);
       render();
     }
   });
