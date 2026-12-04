@@ -232,6 +232,8 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   - Cada bloqueio (conta sem sessão no motor, worker sem API ID/HASH, nenhum canal/configuração)
     aparece com a causa exata e link para a tela do CRM. Erros de iniciar/encerrar permanecem
     visíveis após a reconciliação com o worker.
+  - O cartão **No ar** mostra as **métricas reais do envio** (fps · kbps, resolução, posição e
+    reconexões) expostas pelo worker; os valores zeram a cada reconexão do ffmpeg.
 - `src/rea/panel.scss` — `.rea-badge.is-red` (ponto vermelho do "No ar") e âncoras de botão sem
   sublinhado.
 

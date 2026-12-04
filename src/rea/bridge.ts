@@ -589,6 +589,14 @@ export type ReaLiveBroadcast = {
   loopEnabled: boolean;
   autoStopEnabled: boolean;
   maxDurationSec: number;
+  fps: number | null;
+  bitrateKbps: number | null;
+  frameCount: number | null;
+  positionSeconds: number | null;
+  mediaWidth: number | null;
+  mediaHeight: number | null;
+  mediaDurationSeconds: number | null;
+  restarts: number;
 };
 
 export type ReaLivePanel = {

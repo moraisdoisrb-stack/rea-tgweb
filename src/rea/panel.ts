@@ -483,6 +483,14 @@ function formatWait(seconds: number): string {
   return rest ? `${minutes}min ${rest}s de espera` : `${minutes}min de espera`;
 }
 
+function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+}
+
 function crmLinks(): string {
   return `
     <div class="rea-actions" style="margin-top:10px">
@@ -577,6 +585,21 @@ function renderLiveTab(): string {
     const config = data.configs.find((item) => item.id === active.configId);
     const label =
       active.status === 'live' ? 'No ar' : active.status === 'starting' ? 'Iniciando' : 'Encerrando';
+    const metrics: string[] = [];
+    const sendRate = [
+      active.fps != null ? `${Math.round(active.fps)} fps` : null,
+      active.bitrateKbps != null ? `${active.bitrateKbps} kbps` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (sendRate) metrics.push(sendRate);
+    if (active.mediaWidth != null && active.mediaHeight != null) {
+      metrics.push(`${active.mediaWidth}×${active.mediaHeight}`);
+    }
+    if (active.positionSeconds != null) metrics.push(`posição ${formatClock(active.positionSeconds)}`);
+    if (active.restarts > 0) {
+      metrics.push(`${active.restarts} reconexão${active.restarts > 1 ? 'ões' : ''}`);
+    }
     body = `
       <div class="rea-toggle-row">
         <div class="rea-toggle-text">
@@ -590,6 +613,7 @@ function renderLiveTab(): string {
         ${active.waitingSeconds > 0 ? `<span class="rea-chip">${esc(formatWait(active.waitingSeconds))}</span>` : ''}
         ${active.loopEnabled ? '<span class="rea-chip">loop</span>' : ''}
         ${active.autoStopEnabled ? `<span class="rea-chip">Auto Stop ${Math.round(active.maxDurationSec / 60)} min</span>` : ''}
+        ${metrics.map((item) => `<span class="rea-chip">${esc(item)}</span>`).join('')}
         <span class="rea-chip">desde ${esc(when(active.startedAt))}</span>
       </div>
       ${active.warning ? `<p class="rea-empty">${esc(active.warning)}</p>` : ''}
