@@ -389,6 +389,10 @@
   &.is-green::before {
     background: #17a85b;
   }
+
+  &.is-red::before {
+    background: #ef4444;
+  }
 }
 
 .rea-actions {
@@ -409,6 +413,7 @@
   font-size: 12px;
   font-weight: 600;
   text-align: center;
+  text-decoration: none;
 
   &.is-primary {
     border-color: transparent;

@@ -1,3 +1,4 @@
+import appImManager from '@lib/appImManager';
 import {
   CRM_URL,
   addContactMemory,
@@ -6,6 +7,7 @@ import {
   getSession,
   loadAgentPanel,
   loadFan,
+  loadLivePanel,
   markLeadPaid,
   saveAgentConfig,
   saveLead,
@@ -14,17 +16,20 @@ import {
   sendPpv,
   sendPpvUpload,
   setMode,
+  startReaBroadcast,
+  stopReaBroadcast,
   uploadChatMedia,
   type ReaAgentPanel,
   type ReaAgentPatch,
   type ReaFan,
+  type ReaLivePanel,
 } from './bridge';
 import logoUrl from './nexo-fingerprint.svg';
 import './panel.scss';
 
 export type ReaPeerInfo = { name: string; username: string | null; photoUrl: string | null };
 
-type Tab = 'info' | 'ppv' | 'automation' | 'sales' | 'agent' | 'media';
+type Tab = 'info' | 'ppv' | 'automation' | 'sales' | 'agent' | 'media' | 'live';
 type ModalKind = 'link' | null;
 
 type AgentDraft = {
@@ -70,6 +75,13 @@ type PanelState = {
   agentPanel: ReaAgentPanel | null;
   agentDraft: AgentDraft | null;
   agentLoading: boolean;
+  live: ReaLivePanel | null;
+  liveLoading: boolean;
+  liveBusy: boolean;
+  liveConfigId: string;
+  liveChatId: string;
+  liveNotice: string | null;
+  liveError: string | null;
 };
 
 const state: PanelState = {
@@ -102,6 +114,13 @@ const state: PanelState = {
   agentPanel: null,
   agentDraft: null,
   agentLoading: false,
+  live: null,
+  liveLoading: false,
+  liveBusy: false,
+  liveConfigId: '',
+  liveChatId: '',
+  liveNotice: null,
+  liveError: null,
 };
 
 const CURRENCIES = ['USD', 'MXN', 'COP', 'BRL', 'EUR', 'ARS', 'CLP', 'PEN'];
@@ -204,6 +223,7 @@ function conversation() {
 
 const TABS: [Tab, string][] = [
   ['info', 'Info'],
+  ['live', 'Live'],
   ['ppv', 'Criar PPV'],
   ['sales', 'Vendas'],
   ['agent', 'Agente IA'],
@@ -249,6 +269,18 @@ function metricsRow(): string {
         `<div class="rea-metric"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`,
     )
     .join('')}</div>`;
+}
+
+function renderQuickLive(): string {
+  return `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Live e chamada</h3>
+      <button type="button" class="rea-btn is-block" data-action="live:call" ${state.peerId ? '' : 'disabled'} style="margin-bottom:8px">
+        Iniciar chamada de vídeo
+      </button>
+      <button type="button" class="rea-btn is-primary is-block" data-action="tab:live">Transmissão ao vivo</button>
+      <p class="rea-empty">A transmissão usa uma configuração de vídeo salva e um canal do CRM.</p>
+    </div>`;
 }
 
 function renderInfo(): string {
@@ -303,7 +335,8 @@ function renderInfo(): string {
         </div>
         <button type="button" class="rea-switch${lead.optOut ? ' is-on' : ''}" data-action="toggle:optout" aria-label="Alternar opt-out" ${canWrite ? '' : 'disabled'}></button>
       </div>
-    </div>`;
+    </div>
+    ${renderQuickLive()}`;
 }
 
 function renderAutomation(): string {
@@ -439,6 +472,189 @@ function renderMedia(): string {
           .join('')}
       </div>
       <p class="rea-empty">Mídia paga não sai por aqui: use Vendas para enviar a prévia com cobrança.</p>
+    </div>`;
+}
+
+function formatWait(seconds: number): string {
+  if (!seconds) return 'sem espera';
+  if (seconds < 60) return `${seconds}s de espera`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest ? `${minutes}min ${rest}s de espera` : `${minutes}min de espera`;
+}
+
+function crmLinks(): string {
+  return `
+    <div class="rea-actions" style="margin-top:10px">
+      <a class="rea-btn" href="${CRM_URL}/dashboard/broadcast" target="_blank" rel="noreferrer" style="flex:1">Transmissão no CRM</a>
+      <a class="rea-btn" href="${CRM_URL}/dashboard/inboxes" target="_blank" rel="noreferrer" style="flex:1">Conta Telegram</a>
+    </div>`;
+}
+
+function renderCallSection(): string {
+  const name = state.info?.name ?? 'o contato';
+  return `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Chamada de vídeo 1x1 (DM)</h3>
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>${esc(name)}</strong>
+          <span>Chamada privada pelo Telegram Web, com câmera e microfone deste navegador.</span>
+        </div>
+        <span class="rea-badge${state.peerId ? ' is-green' : ''}">${state.peerId ? 'DM aberto' : 'sem DM'}</span>
+      </div>
+      <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:call" ${state.peerId ? '' : 'disabled'}>
+        Iniciar chamada de vídeo
+      </button>
+      <p class="rea-empty">A chamada usa a câmera ao vivo; a configuração salva vale para a transmissão.</p>
+    </div>`;
+}
+
+function renderLiveTab(): string {
+  if (state.liveLoading && !state.live) return '<p class="rea-empty">Carregando transmissões…</p>';
+  const data = state.live;
+  const notice = state.liveNotice
+    ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.liveNotice)}</p>`
+    : '';
+  const error = state.liveError
+    ? `<p class="rea-error" style="margin-bottom:10px">${esc(state.liveError)}</p>`
+    : '';
+  if (!data) {
+    return `
+      ${renderCallSection()}
+      <div class="rea-section">
+        <h3 class="rea-section-title">Transmissão ao vivo</h3>
+        ${error}
+        <p class="rea-empty">Não foi possível carregar as transmissões.</p>
+        <button type="button" class="rea-btn" data-action="live:reload">Tentar de novo</button>
+        ${crmLinks()}
+      </div>`;
+  }
+
+  const account = data.account;
+  const accountReady = Boolean(account?.connected && account.hasSession);
+  const motorReady = data.worker.ok && data.worker.configured;
+  const selectedConfig = data.configs.find((item) => item.id === state.liveConfigId) ?? data.configs[0] ?? null;
+  const selectedChat = data.channels.find((item) => item.id === state.liveChatId) ?? data.channels[0] ?? null;
+  const active = data.broadcasts.find(
+    (item) => item.status === 'starting' || item.status === 'live' || item.status === 'stopping',
+  );
+  const recent = data.broadcasts.find(
+    (item) =>
+      (item.status === 'ended' || item.status === 'failed') &&
+      item.endedAt &&
+      Date.now() - Date.parse(item.endedAt) < 10 * 60_000,
+  );
+
+  const accountBadge = accountReady
+    ? `<span class="rea-badge is-green">${esc(account!.label)} conectada ao motor</span>`
+    : '<span class="rea-badge">conta sem sessão no motor</span>';
+  const motorBadge = motorReady
+    ? '<span class="rea-badge is-green">Motor pronto</span>'
+    : '<span class="rea-badge">motor indisponível</span>';
+
+  const warnings: string[] = [];
+  if (data.accountWarning) warnings.push(`<p class="rea-error">${esc(data.accountWarning)}</p>`);
+  if (!data.account && !data.accountWarning) {
+    warnings.push(
+      '<p class="rea-error">Conta Telegram desta aba ainda não identificada. Recarregue a página do Telegram Web.</p>',
+    );
+  }
+  if (data.worker.ok && !data.worker.configured) {
+    warnings.push(
+      '<p class="rea-error">O worker está sem TELEGRAM_API_ID / TELEGRAM_API_HASH. Configure o motor para transmitir.</p>',
+    );
+  }
+  if (!data.worker.ok) {
+    warnings.push(
+      `<p class="rea-error">Motor Telegram indisponível${data.worker.error ? `: ${esc(data.worker.error)}` : ''}.</p>`,
+    );
+  }
+
+  let body = '';
+  if (active) {
+    const channel = data.channels.find((item) => item.id === active.chatRowId);
+    const config = data.configs.find((item) => item.id === active.configId);
+    const label =
+      active.status === 'live' ? 'No ar' : active.status === 'starting' ? 'Iniciando' : 'Encerrando';
+    body = `
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>${esc(active.title)}</strong>
+          <span>${esc(channel?.title ?? active.chatRowId)}</span>
+        </div>
+        <span class="rea-badge is-red">${label}</span>
+      </div>
+      <div class="rea-chips" style="margin-top:10px">
+        ${config ? `<span class="rea-chip">${esc(config.name)}</span>` : ''}
+        ${active.waitingSeconds > 0 ? `<span class="rea-chip">${esc(formatWait(active.waitingSeconds))}</span>` : ''}
+        ${active.loopEnabled ? '<span class="rea-chip">loop</span>' : ''}
+        ${active.autoStopEnabled ? `<span class="rea-chip">Auto Stop ${Math.round(active.maxDurationSec / 60)} min</span>` : ''}
+        <span class="rea-chip">desde ${esc(when(active.startedAt))}</span>
+      </div>
+      ${active.warning ? `<p class="rea-empty">${esc(active.warning)}</p>` : ''}
+      ${active.error ? `<p class="rea-error">${esc(active.error)}</p>` : ''}
+      <button type="button" class="rea-btn is-block" style="margin-top:10px" data-action="live:stop:${esc(active.id)}" ${state.liveBusy ? 'disabled' : ''}>
+        ${state.liveBusy ? 'Encerrando…' : 'Encerrar transmissão'}
+      </button>`;
+  } else if (data.configs.length === 0) {
+    body = '<p class="rea-empty">Nenhuma configuração de vídeo ativa com vídeo. Crie ou ative uma em Transmissão ao Vivo no CRM.</p>';
+  } else if (data.channels.length === 0) {
+    body = '<p class="rea-empty">Nenhum canal conectado e ativo. Conecte o canal em Inboxes → Canais no CRM.</p>';
+  } else {
+    const configOptions = data.configs
+      .map(
+        (item) =>
+          `<option value="${esc(item.id)}"${selectedConfig?.id === item.id ? ' selected' : ''}>${esc(item.name)} — ${esc(item.mediaTitle)}</option>`,
+      )
+      .join('');
+    const channelOptions = data.channels
+      .map(
+        (item) =>
+          `<option value="${esc(item.id)}"${selectedChat?.id === item.id ? ' selected' : ''}>${esc(item.title)}${item.username ? ` (@${esc(item.username)})` : ''}</option>`,
+      )
+      .join('');
+    const summary = selectedConfig
+      ? `<p class="rea-empty">${esc(selectedConfig.mediaTitle)} · ${esc(formatWait(selectedConfig.waitingSeconds))}${
+          selectedConfig.blurEnabled ? ' · blur' : ''
+        }${selectedConfig.loopEnabled ? ' · loop' : ''}${
+          selectedConfig.autoStopEnabled
+            ? ` · Auto Stop ${Math.round(selectedConfig.maxDurationSec / 60)} min`
+            : ''
+        }</p>`
+      : '';
+    body = `
+      <div class="rea-field">
+        <label for="rea-live-config">Configuração de vídeo</label>
+        <select id="rea-live-config" data-field="live-config">${configOptions}</select>
+      </div>
+      <div class="rea-field">
+        <label for="rea-live-chat">Canal de destino</label>
+        <select id="rea-live-chat" data-field="live-chat">${channelOptions}</select>
+      </div>
+      ${summary}
+      <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:start" ${
+        state.liveBusy || !accountReady || !motorReady || !selectedConfig || !selectedChat ? 'disabled' : ''
+      }>
+        ${state.liveBusy ? 'Iniciando…' : 'Iniciar transmissão'}
+      </button>`;
+  }
+
+  const recentLine = recent
+    ? `<p class="rea-empty">Última live ${recent.status === 'failed' ? 'falhou' : 'encerrou'}${recent.error ? `: ${esc(recent.error)}` : '.'}</p>`
+    : '';
+
+  return `
+    ${renderCallSection()}
+    <div class="rea-section">
+      <h3 class="rea-section-title">Transmissão ao vivo</h3>
+      ${notice}
+      ${error}
+      <div class="rea-chips">${accountBadge}${motorBadge}</div>
+      ${warnings.join('')}
+      ${body}
+      ${recentLine}
+      ${crmLinks()}
     </div>`;
 }
 
@@ -760,19 +976,24 @@ function renderBody(): void {
   if (state.tab === 'agent' && !state.agentPanel && !state.agentLoading) {
     void loadAgent();
   }
+  if (state.tab === 'live' && !state.live && !state.liveLoading && !state.liveError) {
+    void loadLive();
+  }
   const notice = state.notice ? `<p class="rea-chip rea-ok" style="margin-bottom:10px">${esc(state.notice)}</p>` : '';
   const tabBody =
-    state.tab === 'automation'
-      ? renderAutomation()
-      : state.tab === 'sales'
-        ? renderSales()
-        : state.tab === 'media'
-          ? renderMedia()
-          : state.tab === 'ppv'
-            ? renderPpvTab()
-            : state.tab === 'agent'
-              ? renderAgentTab()
-              : renderInfo();
+    state.tab === 'live'
+      ? renderLiveTab()
+      : state.tab === 'automation'
+        ? renderAutomation()
+        : state.tab === 'sales'
+          ? renderSales()
+          : state.tab === 'media'
+            ? renderMedia()
+            : state.tab === 'ppv'
+              ? renderPpvTab()
+              : state.tab === 'agent'
+                ? renderAgentTab()
+                : renderInfo();
   content.innerHTML = notice + tabBody + renderModal();
 }
 
@@ -1167,6 +1388,115 @@ async function submitLink(): Promise<void> {
   }
 }
 
+async function loadLive(force = false, quiet = false): Promise<void> {
+  if (!getSession()) {
+    render();
+    return;
+  }
+  if (state.liveLoading || state.liveBusy) return;
+  if (state.live && !force) return;
+  const before = state.live ? JSON.stringify(state.live) : null;
+  state.liveLoading = true;
+  if (!quiet) {
+    state.liveError = null;
+    render();
+  }
+  try {
+    const data = await loadLivePanel();
+    state.live = data;
+    state.liveError = null;
+    if (!state.liveConfigId || !data.configs.some((item) => item.id === state.liveConfigId)) {
+      state.liveConfigId = data.configs[0]?.id ?? '';
+    }
+    if (!state.liveChatId || !data.channels.some((item) => item.id === state.liveChatId)) {
+      state.liveChatId = data.channels[0]?.id ?? '';
+    }
+  } catch (error) {
+    state.liveError = error instanceof Error ? error.message : 'Falha ao carregar a transmissão';
+  } finally {
+    state.liveLoading = false;
+    const after = state.live ? JSON.stringify(state.live) : null;
+    if (!quiet || after !== before || state.liveError) render();
+  }
+}
+
+async function startVideoCall(): Promise<void> {
+  if (!state.peerId) return;
+  const userId = Number(state.peerId);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    state.notice = 'Contato inválido para chamada de vídeo.';
+    render();
+    return;
+  }
+  const name = state.info?.name ?? 'o contato';
+  state.notice = null;
+  try {
+    await appImManager.callUser(userId, 'video');
+    state.notice = `Chamada de vídeo iniciada para ${name}.`;
+  } catch (error) {
+    state.notice =
+      error instanceof Error ? error.message : 'Falha ao iniciar a chamada de vídeo';
+  }
+  render();
+}
+
+async function startLiveBroadcast(): Promise<void> {
+  const data = state.live;
+  if (!data || state.liveBusy) return;
+  const config = data.configs.find((item) => item.id === state.liveConfigId);
+  const channel = data.channels.find((item) => item.id === state.liveChatId);
+  if (!config) {
+    state.liveError = 'Escolha uma configuração de vídeo.';
+    render();
+    return;
+  }
+  if (!channel) {
+    state.liveError = 'Escolha um canal de destino.';
+    render();
+    return;
+  }
+  state.liveBusy = true;
+  state.liveError = null;
+  state.liveNotice = null;
+  render();
+  try {
+    const result = await startReaBroadcast({ configId: config.id, chatRowId: channel.id });
+    state.liveNotice = `Transmissão iniciada em ${channel.title}.`;
+    state.live = {
+      ...data,
+      broadcasts: [result.broadcast, ...data.broadcasts.filter((item) => item.id !== result.broadcast.id)],
+    };
+  } catch (error) {
+    state.liveError = error instanceof Error ? error.message : 'Falha ao iniciar a transmissão';
+  } finally {
+    state.liveBusy = false;
+    const failure = state.liveError;
+    await loadLive(true, true);
+    if (failure) state.liveError = failure;
+    render();
+  }
+}
+
+async function stopLiveBroadcast(broadcastId: string): Promise<void> {
+  if (!broadcastId || state.liveBusy) return;
+  state.liveBusy = true;
+  state.liveError = null;
+  state.liveNotice = null;
+  render();
+  try {
+    await stopReaBroadcast(broadcastId);
+    state.liveNotice = 'Transmissão encerrada.';
+  } catch (error) {
+    state.liveError = error instanceof Error ? error.message : 'Falha ao encerrar a transmissão';
+  } finally {
+    state.liveBusy = false;
+    const failure = state.liveError;
+    await loadLive(true, true);
+    if (failure) state.liveError = failure;
+    render();
+  }
+}
+
 export function mountPanel(): void {
   if (panel) return;
 
@@ -1290,6 +1620,16 @@ export function mountPanel(): void {
       addMemory();
     } else if (action.startsWith('memory:remove:')) {
       void removeMemory(action.slice(14));
+    } else if (action === 'live:reload') {
+      state.live = null;
+      state.liveError = null;
+      void loadLive(true);
+    } else if (action === 'live:call') {
+      void startVideoCall();
+    } else if (action === 'live:start') {
+      void startLiveBroadcast();
+    } else if (action.startsWith('live:stop:')) {
+      void stopLiveBroadcast(action.slice(10));
     }
   });
 
@@ -1337,6 +1677,12 @@ export function mountPanel(): void {
       const input = element as HTMLInputElement;
       state.ppvFiles = input.files ? Array.from(input.files) : [];
       render();
+    } else if (field === 'live-config') {
+      state.liveConfigId = inputValue(element);
+      render();
+    } else if (field === 'live-chat') {
+      state.liveChatId = inputValue(element);
+      render();
     }
   });
 
@@ -1353,5 +1699,10 @@ export function mountPanel(): void {
   });
 
   render();
+
+  window.setInterval(() => {
+    if (!state.open || state.tab !== 'live' || !state.live || state.liveBusy) return;
+    void loadLive(true, true);
+  }, 12_000);
 }
 

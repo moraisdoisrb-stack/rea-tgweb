@@ -218,6 +218,23 @@ Substitui a gaveta da F4 por um quadro fixo à direita com as métricas do
   Telegram ao lado do workspace, para diferenciar as 20+ abas abertas.
 - O CRM (`/api/rea/sso/open`) só ganha o `au`; o resto do fluxo (ticket + conn) não muda.
 
+## Live e chamada de vídeo no painel (2026-12-04)
+
+- `src/rea/bridge.ts` — tipos `ReaLiveConfig`/`ReaLiveChannel`/`ReaLiveBroadcast`/`ReaLivePanel`
+  e chamadas a `/api/rea/panel/live` (GET configurações + canais + estado; POST inicia a
+  transmissão com configuração salva; DELETE encerra).
+- `src/rea/panel.ts` — nova aba **Live** e atalhos na aba **Info**:
+  - **Iniciar chamada de vídeo** chama `appImManager.callUser(userId, 'video')` — chamada DM 1x1
+    real do Telegram Web, com câmera/microfone do navegador. Não passa pelo worker.
+  - **Iniciar transmissão** usa uma configuração de vídeo salva (criada em Transmissão ao Vivo
+    no CRM) e um canal do CRM; mostra espera/loop/Auto Stop, status No ar/Iniciando/Encerrando,
+    avisos e o botão **Encerrar transmissão**. Atualiza sozinha a cada 12 s com a aba aberta.
+  - Cada bloqueio (conta sem sessão no motor, worker sem API ID/HASH, nenhum canal/configuração)
+    aparece com a causa exata e link para a tela do CRM. Erros de iniciar/encerrar permanecem
+    visíveis após a reconciliação com o worker.
+- `src/rea/panel.scss` — `.rea-badge.is-red` (ponto vermelho do "No ar") e âncoras de botão sem
+  sublinhado.
+
 ## Pendente para F3/F4
 
 - Push: `VITE_PUSH_SERVER_KEY` ainda é a chave pública do upstream.

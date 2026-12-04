@@ -550,3 +550,83 @@ export function ingestTelegram(messages: ReaTelegramEvent[]): Promise<unknown> {
     body: JSON.stringify({ accountUserId, messages }),
   });
 }
+
+export type ReaLiveConfig = {
+  id: string;
+  name: string;
+  mediaId: string;
+  mediaTitle: string;
+  mediaFileName: string;
+  mediaSizeBytes: number;
+  waitingSeconds: number;
+  waitingMessage: string | null;
+  blurEnabled: boolean;
+  blurIntensity: number;
+  loopEnabled: boolean;
+  autoStopEnabled: boolean;
+  maxDurationSec: number;
+  lastUsedAt: string | null;
+};
+
+export type ReaLiveChannel = {
+  id: string;
+  title: string;
+  username: string | null;
+};
+
+export type ReaLiveBroadcast = {
+  id: string;
+  accountId: string;
+  chatRowId: string;
+  title: string;
+  status: 'starting' | 'live' | 'stopping' | 'ended' | 'failed';
+  startedAt: string;
+  endedAt: string | null;
+  error: string | null;
+  warning: string | null;
+  configId: string | null;
+  waitingSeconds: number;
+  loopEnabled: boolean;
+  autoStopEnabled: boolean;
+  maxDurationSec: number;
+};
+
+export type ReaLivePanel = {
+  account: {
+    id: string;
+    label: string;
+    status: string;
+    hasSession: boolean;
+    connected: boolean;
+  } | null;
+  accountWarning: string | null;
+  configs: ReaLiveConfig[];
+  channels: ReaLiveChannel[];
+  worker: { ok: boolean; configured: boolean; error: string | null };
+  broadcasts: ReaLiveBroadcast[];
+};
+
+/** Configurações salvas, canais e live da conta Telegram aberta nesta aba. */
+export function loadLivePanel(): Promise<ReaLivePanel> {
+  return reaFetch(`/api/rea/panel/live?accountUserId=${encodeURIComponent(currentAccountUserId() ?? '')}`);
+}
+
+/** Inicia a live com a configuração de vídeo salva no canal escolhido. */
+export function startReaBroadcast(input: {
+  configId: string;
+  chatRowId: string;
+}): Promise<{ broadcast: ReaLiveBroadcast }> {
+  return reaFetch(
+    '/api/rea/panel/live',
+    { method: 'POST', body: JSON.stringify({ ...input, ...accountBody() }) },
+    600_000,
+  );
+}
+
+/** Encerra a transmissão em andamento. */
+export function stopReaBroadcast(broadcastId: string): Promise<{ broadcast: ReaLiveBroadcast }> {
+  return reaFetch('/api/rea/panel/live', {
+    method: 'DELETE',
+    body: JSON.stringify({ broadcastId }),
+  });
+}
