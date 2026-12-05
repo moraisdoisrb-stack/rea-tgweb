@@ -809,45 +809,26 @@ function renderTelegramChatSection(): string {
     <p class="rea-empty">${module2Caption}</p>
     ${virtualStatusCard()}`;
 
-  if (!isChannel) {
-    return `
-    <div class="rea-section">
-      <h3 class="rea-section-title">Videochat do Telegram no grupo</h3>
-      ${mediaField}
-      ${status}
-      ${
-        data && config
-          ? `<div class="rea-field">
-              <label for="rea-current-live-config">Ajustes do videochat (espera, loop, blur)</label>
-              <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
-            </div>`
-          : ''
-      }
-      ${configSummary}
-      ${module2}
-      <p class="rea-empty">Módulo 1 (live com vídeo gravado) transmite em canais; em grupos o Telegram usa o videochat em tempo real.</p>
-    </div>`;
-  }
-
+  const targetLabel = isChannel ? 'canal' : 'grupo';
   const module1Extra = !data
     ? ''
     : !config
       ? '<p class="rea-error">Nenhuma configuração de transmissão no CRM. Crie uma em Transmissão ao Vivo no Nexo.</p>'
       : !target
-        ? '<p class="rea-error">Este canal ainda não está sincronizado no CRM. Conecte-o em Inboxes → Canais no Nexo.</p>'
+        ? `<p class="rea-error">Este ${targetLabel} ainda não está sincronizado no CRM. Conecte-o em Inboxes → Canais no Nexo.</p>`
         : '';
   const module1Ready = Boolean(hasSession && data && config && video && target);
 
   return `
     <div class="rea-section">
-      <h3 class="rea-section-title">Transmissão do Telegram no canal</h3>
+      <h3 class="rea-section-title">Transmissão do Telegram no ${targetLabel}</h3>
       ${mediaField}
       ${status}
       <h4 class="rea-section-title" style="margin-top:16px">Módulo 1 · Live com vídeo gravado</h4>
       ${
         data && config
           ? `<div class="rea-field">
-              <label for="rea-current-live-config">Ajustes da live (espera, loop, blur)</label>
+              <label for="rea-current-live-config">Ajustes da transmissão (espera, loop, blur)</label>
               <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
             </div>
             ${configSummary}`
@@ -855,9 +836,13 @@ function renderTelegramChatSection(): string {
       }
       ${module1Extra}
       <button type="button" class="rea-btn is-primary is-block" data-action="live:start-current" ${module1Ready && !state.liveBusy ? '' : 'disabled'}>
-        ${state.liveBusy ? 'Preparando…' : 'Módulo 1 · Iniciar live com vídeo gravado'}
+        ${state.liveBusy ? 'Preparando…' : 'Módulo 1 · Iniciar transmissão com vídeo gravado'}
       </button>
-      <p class="rea-empty">Abre a live do canal pelo motor do CRM já transmitindo o vídeo escolhido.</p>
+      <p class="rea-empty">${
+        isChannel
+          ? 'Abre a live do canal pelo motor do CRM já transmitindo o vídeo escolhido.'
+          : 'Abre a call do grupo pelo motor do CRM com o vídeo escolhido. O Telegram mostra como video chat, sem tag LIVE.'
+      }</p>
       <h4 class="rea-section-title" style="margin-top:16px">Módulo 2 · Videochat em tempo real</h4>
       ${module2}
       <h4 class="rea-section-title" style="margin-top:16px">Avançado</h4>
@@ -980,7 +965,7 @@ function renderLiveTab(): string {
   } else if (data.configs.length === 0) {
     body = '<p class="rea-empty">Nenhuma configuração de vídeo ativa com vídeo. Crie ou ative uma em Transmissão ao Vivo no CRM.</p>';
   } else if (data.channels.length === 0) {
-    body = '<p class="rea-empty">Nenhum canal conectado e ativo. Conecte o canal em Inboxes → Canais no CRM.</p>';
+    body = '<p class="rea-empty">Nenhum canal ou grupo conectado e ativo. Conecte em Inboxes → Canais no CRM.</p>';
   } else {
     const videos = data.videos ?? [];
     const effectiveMediaId = state.liveMediaId || selectedConfig?.mediaId || '';
@@ -1000,9 +985,13 @@ function renderLiveTab(): string {
     const channelOptions = data.channels
       .map(
         (item) =>
-          `<option value="${esc(item.id)}"${selectedChat?.id === item.id ? ' selected' : ''}>${esc(item.title)}${item.username ? ` (@${esc(item.username)})` : ''}</option>`,
+          `<option value="${esc(item.id)}"${selectedChat?.id === item.id ? ' selected' : ''}>${item.kind === 'group' ? 'Grupo · ' : 'Canal · '}${esc(item.title)}${item.username ? ` (@${esc(item.username)})` : ''}</option>`,
       )
       .join('');
+    const groupHint =
+      selectedChat?.kind === 'group'
+        ? '<p class="rea-empty">Grupo selecionado: a transmissão funciona, mas o Telegram mostra como video chat, sem tag LIVE nem contador de espectadores.</p>'
+        : '';
     const summary = selectedConfig
       ? `<p class="rea-empty">${esc(selectedVideo?.title ?? selectedConfig.mediaTitle)} · ${esc(formatWait(selectedConfig.waitingSeconds))}${
           selectedConfig.blurEnabled ? ' · blur' : ''
@@ -1022,9 +1011,10 @@ function renderLiveTab(): string {
         <select id="rea-live-config" data-field="live-config">${configOptions}</select>
       </div>
       <div class="rea-field">
-        <label for="rea-live-chat">Canal de destino</label>
+        <label for="rea-live-chat">Canal ou grupo de destino</label>
         <select id="rea-live-chat" data-field="live-chat">${channelOptions}</select>
       </div>
+      ${groupHint}
       ${summary}
       <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:start" ${
         state.liveBusy || !accountReady || !motorReady || !selectedConfig || !selectedVideo || !selectedChat ? 'disabled' : ''
@@ -2040,7 +2030,7 @@ async function startLiveBroadcast(): Promise<void> {
     return;
   }
   if (!channel) {
-    state.liveError = 'Escolha um canal de destino.';
+    state.liveError = 'Escolha um canal ou grupo de destino.';
     render();
     return;
   }
@@ -2071,7 +2061,7 @@ async function startCurrentChannelLive(): Promise<void> {
   }
   const channel = currentChannelRow();
   if (!channel) {
-    state.liveError = 'Este canal não está sincronizado no CRM. Conecte-o em Inboxes → Canais.';
+    state.liveError = 'Este chat não está sincronizado no CRM. Conecte-o em Inboxes → Canais.';
     render();
     return;
   }

@@ -570,6 +570,7 @@ export type ReaLiveConfig = {
 
 export type ReaLiveChannel = {
   id: string;
+  kind?: 'channel' | 'group' | string | null;
   title: string;
   username: string | null;
   chatId: string | null;
