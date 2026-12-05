@@ -23,6 +23,7 @@ import {
   type ReaAgentPanel,
   type ReaAgentPatch,
   type ReaFan,
+  type ReaLiveBroadcast,
   type ReaLiveChannel,
   type ReaLiveConfig,
   type ReaLivePanel,
@@ -529,6 +530,107 @@ function formatClock(seconds: number): string {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
+type LivePlayback = {
+  waiting: boolean;
+  timerSeconds: number;
+  duration: number | null;
+  percent: number;
+  phase: string | null;
+};
+
+function phaseFor(percent: number): string {
+  if (percent < 15) return 'Início';
+  if (percent >= 80) return 'Fim';
+  return 'Meio';
+}
+
+/** Posição do vídeo a partir do tempo de saída do ffmpeg (que inclui a espera). */
+function playbackFromOutput(
+  outputSeconds: number,
+  waitingSeconds: number,
+  durationSeconds: number | null,
+  loopEnabled: boolean,
+): LivePlayback {
+  const waitingTotal = Math.max(0, waitingSeconds);
+  const remaining = waitingTotal - outputSeconds;
+  if (remaining > 0.5) {
+    return {
+      waiting: true,
+      timerSeconds: Math.ceil(remaining),
+      duration: null,
+      percent: waitingTotal ? Math.min(100, (outputSeconds / waitingTotal) * 100) : 0,
+      phase: null,
+    };
+  }
+  let position = Math.max(0, outputSeconds - waitingTotal);
+  const duration = durationSeconds && durationSeconds > 1 ? durationSeconds : null;
+  if (duration) position = loopEnabled ? position % duration : Math.min(position, duration);
+  const percent = duration ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0;
+  return {
+    waiting: false,
+    timerSeconds: position,
+    duration,
+    percent,
+    phase: duration ? phaseFor(percent) : null,
+  };
+}
+
+function activePlayback(b: ReaLiveBroadcast, nowMs: number, polledAtMs: number): LivePlayback {
+  const startedMs = Date.parse(b.startedAt);
+  const sinceStart = Number.isFinite(startedMs) ? (nowMs - startedMs) / 1000 : 0;
+  const output =
+    b.positionSeconds != null
+      ? b.positionSeconds + Math.max(0, (nowMs - polledAtMs) / 1000)
+      : sinceStart;
+  return playbackFromOutput(
+    output,
+    b.waitingSeconds,
+    b.mediaDurationSeconds,
+    b.loopEnabled,
+  );
+}
+
+function virtualPlayback(s: VirtualCameraStatus): LivePlayback {
+  if (s.waiting) {
+    const total = Math.max(0, s.waitingSeconds);
+    const remaining = Math.max(0, s.waitingRemainingSeconds);
+    return {
+      waiting: true,
+      timerSeconds: remaining,
+      duration: null,
+      percent: total ? Math.min(100, ((total - remaining) / total) * 100) : 0,
+      phase: null,
+    };
+  }
+  const duration = s.durationSeconds > 1 ? s.durationSeconds : null;
+  let position = Math.max(0, s.positionSeconds);
+  if (duration && s.loopEnabled) position %= duration;
+  const percent = duration ? Math.min(100, (position / duration) * 100) : 0;
+  return {
+    waiting: false,
+    timerSeconds: position,
+    duration,
+    percent,
+    phase: duration ? phaseFor(percent) : null,
+  };
+}
+
+function progressHtml(playback: LivePlayback, attrs = ''): string {
+  const head = playback.waiting
+    ? `<span>Tela de espera</span><span>faltam <strong>${formatClock(playback.timerSeconds)}</strong></span>`
+    : `<span>Vídeo</span><span><strong>${formatClock(playback.timerSeconds)}</strong>${
+        playback.duration ? ` de ${formatClock(playback.duration)}` : ''
+      }${playback.phase ? ` · ${playback.phase}` : ''}</span>`;
+  return `
+    <div class="rea-progress${playback.waiting ? ' is-waiting' : ''}"${attrs}>
+      <div class="rea-progress-head">${head}</div>
+      <div class="rea-progress-track"><div class="rea-progress-fill" style="width:${playback.percent.toFixed(1)}%"></div></div>
+    </div>`;
+}
+
+/** Último quadro da live ativa, para o cronômetro/barra andarem a cada segundo. */
+let liveProgressSnapshot: { broadcast: ReaLiveBroadcast; at: number } | null = null;
+
 function crmLinks(): string {
   return `
     <div class="rea-actions" style="margin-top:10px">
@@ -702,9 +804,6 @@ function virtualStatusCardInner(): string {
     s.blurEnabled ? chip(`blur ${s.blurIntensity}`) : '',
     s.loopEnabled ? chip('loop') : chip('sem loop'),
     s.autoStopEnabled ? chip(`Auto Stop ${Math.round(s.maxDurationSec / 60)} min`) : '',
-    s.durationSeconds
-      ? chip(`posição ${formatClock(s.positionSeconds)} de ${formatClock(s.durationSeconds)}`)
-      : chip(`posição ${formatClock(s.positionSeconds)}`),
     chip(`ligada há ${formatClock(s.elapsedSeconds)}`),
   ]
     .filter(Boolean)
@@ -722,6 +821,7 @@ function virtualStatusCardInner(): string {
       <span class="rea-badge${s.ended || s.waiting ? '' : ' is-red'}">${label}</span>
     </div>
     <div class="rea-chips" style="margin-top:10px">${metrics}</div>
+    ${progressHtml(virtualPlayback(s))}
     <div class="rea-actions" style="margin-top:10px">
       <button type="button" class="rea-btn" style="flex:1" data-action="virtual:stop">Voltar à câmera real</button>
       <button type="button" class="rea-btn" style="flex:1" data-action="virtual:endcall">Encerrar chamada</button>
@@ -894,6 +994,7 @@ function renderLiveTab(): string {
       item.endedAt &&
       Date.now() - Date.parse(item.endedAt) < 10 * 60_000,
   );
+  liveProgressSnapshot = active ? { broadcast: active, at: Date.now() } : null;
 
   const accountBadge = accountReady
     ? `<span class="rea-badge is-green">${esc(account!.label)} conectada ao motor</span>`
@@ -937,7 +1038,6 @@ function renderLiveTab(): string {
     if (active.mediaWidth != null && active.mediaHeight != null) {
       metrics.push(`${active.mediaWidth}×${active.mediaHeight}`);
     }
-    if (active.positionSeconds != null) metrics.push(`posição ${formatClock(active.positionSeconds)}`);
     if (active.restarts > 0) {
       metrics.push(`${active.restarts} reconexão${active.restarts > 1 ? 'ões' : ''}`);
     }
@@ -957,6 +1057,10 @@ function renderLiveTab(): string {
         ${metrics.map((item) => `<span class="rea-chip">${esc(item)}</span>`).join('')}
         <span class="rea-chip">desde ${esc(when(active.startedAt))}</span>
       </div>
+      ${progressHtml(
+        activePlayback(active, Date.now(), liveProgressSnapshot?.at ?? Date.now()),
+        ' data-live-progress',
+      )}
       ${active.warning ? `<p class="rea-empty">${esc(active.warning)}</p>` : ''}
       ${active.error ? `<p class="rea-error">${esc(active.error)}</p>` : ''}
       <button type="button" class="rea-btn is-block" style="margin-top:10px" data-action="live:stop:${esc(active.id)}" ${state.liveBusy ? 'disabled' : ''}>
@@ -1497,6 +1601,7 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo, isUser?: bool
   state.agentLoading = false;
   stopVirtualCamera();
   virtualCallSeen = false;
+  liveProgressSnapshot = null;
   state.callVirtualConfigId = '';
   state.callVirtualName = null;
   state.callBusy = false;
@@ -2328,6 +2433,15 @@ export function mountPanel(): void {
   // Câmera virtual: atualiza o quadro de análise a cada segundo e encerra o
   // estado quando a chamada termina por qualquer lado.
   window.setInterval(() => {
+    if (state.open && state.tab === 'live' && liveProgressSnapshot) {
+      const bar = panel?.querySelector('[data-live-progress]');
+      if (bar) {
+        bar.outerHTML = progressHtml(
+          activePlayback(liveProgressSnapshot.broadcast, Date.now(), liveProgressSnapshot.at),
+          ' data-live-progress',
+        );
+      }
+    }
     if (!getVirtualCameraStatus()) {
       virtualCallSeen = false;
       return;

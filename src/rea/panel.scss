@@ -327,6 +327,43 @@
   }
 }
 
+.rea-progress {
+  margin-top: 10px;
+
+  .rea-progress-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--secondary-text-color, #9d97b5);
+
+    strong {
+      font-weight: 600;
+      color: var(--primary-text-color, #ece9f7);
+    }
+  }
+
+  .rea-progress-track {
+    margin-top: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .rea-progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #a855f7, #ec4899);
+  }
+
+  &.is-waiting .rea-progress-fill {
+    background: rgba(255, 255, 255, 0.35);
+  }
+}
+
 .rea-toggle-row {
   display: flex;
   align-items: center;
