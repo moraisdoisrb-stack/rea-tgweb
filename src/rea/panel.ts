@@ -29,7 +29,16 @@ import {
   type ReaLiveVideo,
 } from './bridge';
 import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
-import { startVirtualCamera, stopVirtualCamera } from './virtualCamera';
+import callsController from '@lib/calls/callsController';
+import groupCallsController from '@lib/calls/groupCallsController';
+import GROUP_CALL_STATE from '@lib/calls/groupCallState';
+import {
+  getVirtualCameraStatus,
+  startVirtualCamera,
+  stopVirtualCamera,
+  type VirtualCameraConfig,
+  type VirtualCameraStatus,
+} from './virtualCamera';
 import logoUrl from './nexo-fingerprint.svg';
 import './panel.scss';
 
@@ -539,12 +548,16 @@ function renderCallSection(): string {
         `<option value="${esc(item.id)}"${item.id === state.callVirtualConfigId ? ' selected' : ''}>${esc(item.name)}</option>`,
     ),
   ].join('');
-  const active = state.callVirtualName
-    ? `<p class="rea-chip rea-ok" style="margin-top:8px">Câmera virtual ativa: ${esc(state.callVirtualName)}</p>
-       <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="virtual:stop">
-         Voltar à câmera real
-       </button>`
+  const summary = selected
+    ? `<div class="rea-chips" style="margin-top:10px">
+        ${chip(selected.name)}
+        ${selected.waitingSeconds > 0 ? chip(formatWait(selected.waitingSeconds)) : ''}
+        ${selected.blurEnabled && selected.waitingSeconds > 0 ? chip(`blur ${selected.blurIntensity}`) : ''}
+        ${selected.loopEnabled ? chip('loop') : chip('sem loop')}
+        ${selected.autoStopEnabled ? chip(`Auto Stop ${Math.round(selected.maxDurationSec / 60)} min`) : ''}
+      </div>`
     : '';
+  const active = virtualStatusCard();
   return `
     <div class="rea-section">
       <h3 class="rea-section-title">Chamada de vídeo 1x1 (DM)</h3>
@@ -571,7 +584,7 @@ function renderCallSection(): string {
       </button>
       <p class="rea-empty">${
         selected
-          ? 'O vídeo salvo aparece no lugar da câmera; o microfone continua sendo o seu.'
+          ? 'O vídeo salvo aparece no lugar da câmera e o áudio do vídeo vai junto; o microfone continua sendo o seu.'
           : configs.length
             ? 'A chamada usa a câmera ao vivo.'
             : 'Nenhum vídeo salvo carregado. Abra a aba Live com sessão do CRM para escolher um.'
@@ -612,14 +625,127 @@ function selectedLiveVideo(): {
   return { data, videos, configs, config, video };
 }
 
-function virtualCameraActiveBlock(): string {
-  return state.callVirtualName
-    ? `<p class="rea-chip rea-ok" style="margin-top:8px">Câmera virtual ativa: ${esc(state.callVirtualName)}</p>
-       <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="virtual:stop">
-         Voltar à câmera real
-       </button>`
-    : '';
+function chip(text: string): string {
+  return `<span class="rea-chip">${esc(text)}</span>`;
 }
+
+/** Chamada ativa: DM 1x1 ou videochat de grupo, qualquer que seja o caminho. */
+function activeCallExists(): boolean {
+  if (callsController.currentCall) return true;
+  const group = groupCallsController.groupCall;
+  return Boolean(group && group.state !== GROUP_CALL_STATE.CLOSED);
+}
+
+async function hangUpActiveCall(): Promise<void> {
+  const dm = callsController.currentCall;
+  if (dm) {
+    await dm.hangUp('phoneCallDiscardReasonHangup').catch(() => {});
+    return;
+  }
+  const group = groupCallsController.groupCall;
+  if (group) await group.hangUp().catch(() => {});
+}
+
+/** Vídeo terminou (ou tempo máximo): encerra a chamada, como no Módulo 1. */
+function endVideoCall(reason: 'video-end' | 'max-duration'): void {
+  const label =
+    reason === 'max-duration'
+      ? 'Tempo máximo da configuração atingido'
+      : 'Vídeo finalizado com o loop desligado';
+  void hangUpActiveCall().finally(() => {
+    stopVirtualCamera();
+    state.callVirtualName = null;
+    virtualCallSeen = false;
+    const message = `${label}: chamada encerrada.`;
+    if (state.peerIsUser === false) state.liveNotice = message;
+    else state.notice = message;
+    render();
+  });
+}
+
+function virtualOptionsFor(
+  config: ReaLiveConfig | null,
+  videoTitle: string,
+  configName: string,
+): {
+  config: VirtualCameraConfig;
+  videoTitle: string;
+  configName: string;
+  onEnded: (reason: 'video-end' | 'max-duration') => void;
+} {
+  return {
+    config: config
+      ? {
+          waitingSeconds: config.waitingSeconds,
+          waitingMessage: config.waitingMessage,
+          blurEnabled: config.blurEnabled,
+          blurIntensity: config.blurIntensity,
+          loopEnabled: config.loopEnabled,
+          autoStopEnabled: config.autoStopEnabled,
+          maxDurationSec: config.maxDurationSec,
+        }
+      : {},
+    videoTitle,
+    configName,
+    onEnded: endVideoCall,
+  };
+}
+
+function virtualStatusCardInner(): string {
+  const s: VirtualCameraStatus | null = getVirtualCameraStatus();
+  if (!state.callVirtualName || !s) return '';
+  const label = s.ended ? 'Vídeo finalizado' : s.waiting ? 'Em espera' : 'No ar';
+  const metrics = [
+    s.videoTitle ? chip(s.videoTitle) : '',
+    s.configName ? chip(s.configName) : '',
+    s.waitingSeconds > 0 ? chip(formatWait(s.waitingSeconds)) : '',
+    s.blurEnabled ? chip(`blur ${s.blurIntensity}`) : '',
+    s.loopEnabled ? chip('loop') : chip('sem loop'),
+    s.autoStopEnabled ? chip(`Auto Stop ${Math.round(s.maxDurationSec / 60)} min`) : '',
+    s.durationSeconds
+      ? chip(`posição ${formatClock(s.positionSeconds)} de ${formatClock(s.durationSeconds)}`)
+      : chip(`posição ${formatClock(s.positionSeconds)}`),
+    chip(`ligada há ${formatClock(s.elapsedSeconds)}`),
+  ]
+    .filter(Boolean)
+    .join('');
+  return `
+    <div class="rea-toggle-row">
+      <div class="rea-toggle-text">
+        <strong>Câmera virtual: ${esc(s.videoTitle ?? state.callVirtualName)}</strong>
+        <span>${esc(
+          s.waiting && s.waitingMessage
+            ? s.waitingMessage
+            : 'Espera, blur, loop e encerramento seguem a configuração do CRM.',
+        )}</span>
+      </div>
+      <span class="rea-badge${s.ended || s.waiting ? '' : ' is-red'}">${label}</span>
+    </div>
+    <div class="rea-chips" style="margin-top:10px">${metrics}</div>
+    <div class="rea-actions" style="margin-top:10px">
+      <button type="button" class="rea-btn" style="flex:1" data-action="virtual:stop">Voltar à câmera real</button>
+      <button type="button" class="rea-btn" style="flex:1" data-action="virtual:endcall">Encerrar chamada</button>
+    </div>`;
+}
+
+function virtualStatusCard(): string {
+  const inner = virtualStatusCardInner();
+  return inner ? `<div class="rea-virtual-card">${inner}</div>` : '';
+}
+
+function endActiveCallFromPanel(): void {
+  void hangUpActiveCall().finally(() => {
+    stopVirtualCamera();
+    state.callVirtualName = null;
+    virtualCallSeen = false;
+    if (state.peerIsUser === false) state.liveNotice = 'Chamada encerrada.';
+    else state.notice = 'Chamada encerrada.';
+    render();
+  });
+}
+
+/** A câmera só é desligada depois de ver a chamada conectar (evita setup). */
+let virtualCallSeen = false;
 
 /**
  * Grupo/canal: Módulo 1 (live com vídeo gravado pelo motor do CRM) e Módulo 2
@@ -643,6 +769,15 @@ function renderTelegramChatSection(): string {
         `<option value="${esc(item.id)}"${config?.id === item.id ? ' selected' : ''}>${esc(item.name)}</option>`,
     )
     .join('');
+  const configSummary = config
+    ? `<div class="rea-chips" style="margin-top:8px">
+        ${chip(config.name)}
+        ${config.waitingSeconds > 0 ? chip(formatWait(config.waitingSeconds)) : ''}
+        ${config.blurEnabled && config.waitingSeconds > 0 ? chip(`blur ${config.blurIntensity}`) : ''}
+        ${config.loopEnabled ? chip('loop') : chip('sem loop')}
+        ${config.autoStopEnabled ? chip(`Auto Stop ${Math.round(config.maxDurationSec / 60)} min`) : ''}
+      </div>`
+    : '';
   const target = isChannel ? currentChannelRow() : null;
 
   const mediaField =
@@ -663,15 +798,16 @@ function renderTelegramChatSection(): string {
           : '';
   const module2Ready = Boolean(hasSession && data && video);
   const module2Caption = isChannel
-    ? `Entra no videochat do canal com o vídeo escolhido no lugar da sua câmera; participantes, mute e saída ficam no painel nativo do Telegram. O microfone é o deste navegador.`
-    : `Entra no videochat de ${esc(name)} com o vídeo escolhido no lugar da sua câmera; participantes, mute e saída ficam no painel nativo do Telegram. O microfone é o deste navegador.`;
+    ? `Entra no videochat do canal com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`
+    : `Entra no videochat de ${esc(name)} com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`;
 
+  const module2Active = Boolean(getVirtualCameraStatus());
   const module2 = `
-    <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${module2Ready && !state.liveBusy ? '' : 'disabled'}>
-      ${state.liveBusy ? 'Preparando…' : 'Módulo 2 · Abrir videochat com vídeo gravado'}
+    <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${module2Ready && !state.liveBusy && !module2Active ? '' : 'disabled'}>
+      ${state.liveBusy ? 'Preparando…' : module2Active ? 'Videochat em andamento' : 'Módulo 2 · Abrir videochat com vídeo gravado'}
     </button>
     <p class="rea-empty">${module2Caption}</p>
-    ${virtualCameraActiveBlock()}`;
+    ${virtualStatusCard()}`;
 
   if (!isChannel) {
     return `
@@ -679,6 +815,15 @@ function renderTelegramChatSection(): string {
       <h3 class="rea-section-title">Videochat do Telegram no grupo</h3>
       ${mediaField}
       ${status}
+      ${
+        data && config
+          ? `<div class="rea-field">
+              <label for="rea-current-live-config">Ajustes do videochat (espera, loop, blur)</label>
+              <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
+            </div>`
+          : ''
+      }
+      ${configSummary}
       ${module2}
       <p class="rea-empty">Módulo 1 (live com vídeo gravado) transmite em canais; em grupos o Telegram usa o videochat em tempo real.</p>
     </div>`;
@@ -704,7 +849,8 @@ function renderTelegramChatSection(): string {
           ? `<div class="rea-field">
               <label for="rea-current-live-config">Ajustes da live (espera, loop, blur)</label>
               <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
-            </div>`
+            </div>
+            ${configSummary}`
           : ''
       }
       ${module1Extra}
@@ -1360,6 +1506,7 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo, isUser?: bool
   state.agentDraft = null;
   state.agentLoading = false;
   stopVirtualCamera();
+  virtualCallSeen = false;
   state.callVirtualConfigId = '';
   state.callVirtualName = null;
   state.callBusy = false;
@@ -1737,8 +1884,12 @@ async function startVideoCall(): Promise<void> {
   try {
     if (config) {
       const url = await reaMediaUrl(config.mediaId);
-      await startVirtualCamera(url);
+      await startVirtualCamera(
+        url,
+        virtualOptionsFor(config, config.mediaTitle || config.name, config.name),
+      );
       state.callVirtualName = config.name;
+      virtualCallSeen = false;
     } else if (state.callVirtualName) {
       stopVirtualCamera();
       state.callVirtualName = null;
@@ -1774,7 +1925,7 @@ async function startNativeVideoChat(): Promise<void> {
   }
   if (state.liveBusy) return;
   if (!state.live && !state.liveLoading) await loadLive(true);
-  const { video } = selectedLiveVideo();
+  const { video, config } = selectedLiveVideo();
   if (!video) {
     state.liveError = state.live
       ? 'Escolha o vídeo salvo que vai ao ar no videochat.'
@@ -1789,8 +1940,12 @@ async function startNativeVideoChat(): Promise<void> {
   render();
   try {
     const url = await reaMediaUrl(video.id);
-    await startVirtualCamera(url);
+    await startVirtualCamera(
+      url,
+      virtualOptionsFor(config, video.title, config?.name ?? 'Sem configuração'),
+    );
     state.callVirtualName = video.title;
+    virtualCallSeen = false;
     try {
       await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true });
     } catch (error) {
@@ -2087,6 +2242,8 @@ export function mountPanel(): void {
       state.callVirtualName = null;
       state.notice = 'Câmera virtual desligada; a próxima chamada usa a câmera do navegador.';
       render();
+    } else if (action === 'virtual:endcall') {
+      endActiveCallFromPanel();
     } else if (action === 'native:videochat') {
       void startNativeVideoChat();
     } else if (action === 'native:rtmp') {
@@ -2177,5 +2334,29 @@ export function mountPanel(): void {
     if (!state.open || state.tab !== 'live' || !state.live || state.liveBusy) return;
     void loadLive(true, true);
   }, 12_000);
+
+  // Câmera virtual: atualiza o quadro de análise a cada segundo e encerra o
+  // estado quando a chamada termina por qualquer lado.
+  window.setInterval(() => {
+    if (!getVirtualCameraStatus()) {
+      virtualCallSeen = false;
+      return;
+    }
+    if (activeCallExists()) {
+      virtualCallSeen = true;
+    } else if (virtualCallSeen) {
+      virtualCallSeen = false;
+      stopVirtualCamera();
+      state.callVirtualName = null;
+      if (state.peerIsUser === false) state.liveNotice = 'Chamada encerrada.';
+      else state.notice = 'Chamada encerrada.';
+      render();
+      return;
+    }
+    if (state.open && state.tab === 'live') {
+      const card = panel?.querySelector('.rea-virtual-card');
+      if (card) card.innerHTML = virtualStatusCardInner();
+    }
+  }, 1_000);
 }
 

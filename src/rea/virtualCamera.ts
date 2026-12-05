@@ -1,63 +1,159 @@
 /**
- * Câmera virtual da chamada 1x1 no painel: um vídeo salvo vira a faixa de
- * vídeo enviada ao Telegram. O áudio da chamada continua sendo o microfone
- * real — só a câmera é substituída.
+ * Câmera virtual do painel: um vídeo salvo vira a faixa de vídeo (e o áudio)
+ * enviada ao Telegram. Os ajustes da configuração do CRM valem igual ao
+ * Módulo 1: espera com blur no primeiro frame, loop e encerramento no fim.
  */
 
-let videoEl: HTMLVideoElement | null = null;
-let canvasEl: HTMLCanvasElement | null = null;
-let canvasStream: MediaStream | null = null;
-let rafId = 0;
+export type VirtualCameraConfig = {
+  waitingSeconds?: number;
+  waitingMessage?: string | null;
+  blurEnabled?: boolean;
+  blurIntensity?: number;
+  loopEnabled?: boolean;
+  autoStopEnabled?: boolean;
+  maxDurationSec?: number;
+};
 
-function stopDrawLoop(): void {
-  if (rafId) {
-    window.cancelAnimationFrame(rafId);
-    rafId = 0;
-  }
-}
+export type VirtualCameraOptions = {
+  config?: VirtualCameraConfig | null;
+  videoTitle?: string | null;
+  configName?: string | null;
+  /** Chamado quando o vídeo/vídeo + configuração terminam. */
+  onEnded?: (reason: 'video-end' | 'max-duration') => void;
+};
 
-function drawFrame(): void {
-  if (!videoEl || !canvasEl) return;
-  const context = canvasEl.getContext('2d');
-  if (context && videoEl.readyState >= 2 && videoEl.videoWidth && videoEl.videoHeight) {
-    context.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
-  }
-  rafId = window.requestAnimationFrame(drawFrame);
+export type VirtualCameraStatus = {
+  videoTitle: string | null;
+  configName: string | null;
+  waiting: boolean;
+  waitingSeconds: number;
+  waitingRemainingSeconds: number;
+  positionSeconds: number;
+  durationSeconds: number;
+  elapsedSeconds: number;
+  loopEnabled: boolean;
+  autoStopEnabled: boolean;
+  maxDurationSec: number;
+  blurEnabled: boolean;
+  blurIntensity: number;
+  waitingMessage: string | null;
+  ended: boolean;
+};
+
+type CameraSession = {
+  video: HTMLVideoElement;
+  canvas: HTMLCanvasElement;
+  stream: MediaStream;
+  audioContext: AudioContext | null;
+  audioStream: MediaStream | null;
+  options: VirtualCameraOptions;
+  waitingUntil: number;
+  loopEnabled: boolean;
+  autoStopEnabled: boolean;
+  maxDurationSec: number;
+  blurEnabled: boolean;
+  blurIntensity: number;
+  waitingSeconds: number;
+  waitingMessage: string | null;
+  startedAt: number;
+  ended: boolean;
+  rafId: number;
+};
+
+let session: CameraSession | null = null;
+
+function stopSession(s: CameraSession): void {
+  if (s.rafId) window.cancelAnimationFrame(s.rafId);
+  s.stream.getTracks().forEach((track) => track.stop());
+  s.audioStream?.getTracks().forEach((track) => track.stop());
+  void s.audioContext?.close().catch(() => {});
+  s.video.pause();
+  s.video.removeAttribute('src');
+  s.video.load();
 }
 
 export function isVirtualCameraActive(): boolean {
-  return !!canvasStream;
+  return !!session;
 }
 
 /** Faixa clonada para cada pedido de stream da chamada. */
 export function getVirtualVideoTrack(): MediaStreamTrack | null {
-  const track = canvasStream?.getVideoTracks()[0];
+  const track = session?.stream.getVideoTracks()[0];
   return track ? track.clone() : null;
 }
 
+/**
+ * Áudio do vídeo salvo (com o microfone somado depois em getCallStream).
+ * `null` quando a câmera virtual não está ativa.
+ */
+export function getVirtualAudioTrack(): MediaStreamTrack | null {
+  void session?.audioContext?.resume().catch(() => {});
+  const track = session?.audioStream?.getAudioTracks()[0];
+  return track ? track.clone() : null;
+}
+
+export function getVirtualCameraStatus(): VirtualCameraStatus | null {
+  const s = session;
+  if (!s) return null;
+  const now = performance.now();
+  const waiting = now < s.waitingUntil;
+  const video = s.video;
+  return {
+    videoTitle: s.options.videoTitle ?? null,
+    configName: s.options.configName ?? null,
+    waiting,
+    waitingSeconds: s.waitingSeconds,
+    waitingRemainingSeconds: waiting ? Math.ceil((s.waitingUntil - now) / 1000) : 0,
+    positionSeconds: video.currentTime || 0,
+    durationSeconds: Number.isFinite(video.duration) ? video.duration : 0,
+    elapsedSeconds: Math.max(0, (now - s.startedAt) / 1000),
+    loopEnabled: s.loopEnabled,
+    autoStopEnabled: s.autoStopEnabled,
+    maxDurationSec: s.maxDurationSec,
+    blurEnabled: s.blurEnabled,
+    blurIntensity: s.blurIntensity,
+    waitingMessage: s.waitingMessage,
+    ended: s.ended,
+  };
+}
+
 export function stopVirtualCamera(): void {
-  stopDrawLoop();
-  canvasStream?.getTracks().forEach((track) => track.stop());
-  canvasStream = null;
-  if (videoEl) {
-    videoEl.pause();
-    videoEl.removeAttribute('src');
-    videoEl.load();
+  if (session) {
+    stopSession(session);
+    session = null;
   }
-  videoEl = null;
-  canvasEl = null;
 }
 
 function even(value: number): number {
   return Math.max(2, Math.round(value / 2) * 2);
 }
 
-export async function startVirtualCamera(url: string): Promise<void> {
+function endSession(reason: 'video-end' | 'max-duration'): void {
+  const s = session;
+  if (!s || s.ended) return;
+  s.ended = true;
+  s.video.pause();
+  try {
+    s.options.onEnded?.(reason);
+  } catch {
+    /* o chamador decide o que fazer; nada para esperar aqui */
+  }
+}
+
+export async function startVirtualCamera(url: string, options: VirtualCameraOptions = {}): Promise<void> {
   stopVirtualCamera();
+
+  const config = options.config ?? {};
+  const waitingSeconds = Math.max(0, Math.floor(config.waitingSeconds ?? 0));
+  const loopEnabled = Boolean(config.loopEnabled);
+  const maxDurationSec = Math.max(0, Math.floor(config.maxDurationSec ?? 0));
+  const autoStopEnabled = Boolean(config.autoStopEnabled) && maxDurationSec > 0;
+  const blurEnabled = Boolean(config.blurEnabled) && waitingSeconds > 0;
+  const blurIntensity = Math.min(30, Math.max(2, Math.round(config.blurIntensity ?? 15)));
 
   const element = document.createElement('video');
   element.muted = true;
-  element.loop = true;
+  element.loop = false;
   element.playsInline = true;
   element.preload = 'auto';
   element.crossOrigin = 'anonymous';
@@ -73,9 +169,14 @@ export async function startVirtualCamera(url: string): Promise<void> {
     element.load();
   });
 
-  await element.play().catch(() => {
-    throw new Error('O navegador bloqueou a reprodução do vídeo salvo.');
-  });
+  element.currentTime = 0;
+  // A espera congela o primeiro frame, como o tpad do motor no Módulo 1.
+  const waiting = waitingSeconds > 0;
+  if (!waiting) {
+    await element.play().catch(() => {
+      throw new Error('O navegador bloqueou a reprodução do vídeo salvo.');
+    });
+  }
 
   const width = element.videoWidth;
   const height = element.videoHeight;
@@ -101,8 +202,82 @@ export async function startVirtualCamera(url: string): Promise<void> {
   }
   track.contentHint = 'motion';
 
-  videoEl = element;
-  canvasEl = canvas;
-  canvasStream = stream;
-  rafId = window.requestAnimationFrame(drawFrame);
+  // Áudio do vídeo salvo por WebAudio: o elemento fica mudo para o operador,
+  // mas a faixa do MediaStreamDestination vai para o lead.
+  let audioContext: AudioContext | null = null;
+  let audioStream: MediaStream | null = null;
+  try {
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctor) {
+      audioContext = new Ctor();
+      const source = audioContext.createMediaElementSource(element);
+      const destination = audioContext.createMediaStreamDestination();
+      source.connect(destination);
+      audioStream = destination.stream;
+      await audioContext.resume().catch(() => {});
+    }
+  } catch {
+    audioContext = null;
+    audioStream = null;
+  }
+
+  const s: CameraSession = {
+    video: element,
+    canvas,
+    stream,
+    audioContext,
+    audioStream,
+    options,
+    waitingUntil: waiting ? performance.now() + waitingSeconds * 1000 : 0,
+    loopEnabled,
+    autoStopEnabled,
+    maxDurationSec,
+    blurEnabled,
+    blurIntensity,
+    waitingSeconds,
+    waitingMessage: config.waitingMessage ?? null,
+    startedAt: performance.now(),
+    ended: false,
+    rafId: 0,
+  };
+  session = s;
+
+  const blurPx = Math.max(2, Math.round(blurIntensity * (canvas.width / 1280)));
+
+  const draw = () => {
+    const current = session;
+    if (current !== s) return;
+    const now = performance.now();
+
+    if (!s.ended && s.waitingUntil && now >= s.waitingUntil) {
+      s.waitingUntil = 0;
+      element.play().catch(() => {});
+    }
+
+    if (s.autoStopEnabled && (now - s.startedAt) / 1000 >= s.maxDurationSec) {
+      endSession('max-duration');
+    }
+
+    if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
+      const waitingNow = now < s.waitingUntil;
+      context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
+      context.drawImage(element, 0, 0, canvas.width, canvas.height);
+      context.filter = 'none';
+    }
+
+    s.rafId = window.requestAnimationFrame(draw);
+  };
+  s.rafId = window.requestAnimationFrame(draw);
+
+  element.addEventListener('ended', () => {
+    if (session !== s) return;
+    if (s.loopEnabled) {
+      element.currentTime = 0;
+      void element.play().catch(() => {});
+      return;
+    }
+    endSession('video-end');
+  });
+
+  return;
 }
