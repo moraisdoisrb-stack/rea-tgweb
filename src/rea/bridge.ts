@@ -572,6 +572,15 @@ export type ReaLiveChannel = {
   id: string;
   title: string;
   username: string | null;
+  chatId: string | null;
+};
+
+/** Vídeo da biblioteca do CRM disponível para a transmissão. */
+export type ReaLiveVideo = {
+  id: string;
+  title: string;
+  fileName: string;
+  sizeBytes: number;
 };
 
 export type ReaLiveBroadcast = {
@@ -609,6 +618,7 @@ export type ReaLivePanel = {
   } | null;
   accountWarning: string | null;
   configs: ReaLiveConfig[];
+  videos: ReaLiveVideo[];
   channels: ReaLiveChannel[];
   worker: { ok: boolean; configured: boolean; error: string | null };
   broadcasts: ReaLiveBroadcast[];
@@ -626,10 +636,11 @@ export async function reaMediaUrl(mediaId: string): Promise<string> {
   return `${CRM_URL}/api/rea/panel/media/${encodeURIComponent(mediaId)}?token=${encodeURIComponent(current.token)}`;
 }
 
-/** Inicia a live com a configuração de vídeo salva no canal escolhido. */
+/** Inicia a live com a configuração salva e o vídeo escolhido no canal. */
 export function startReaBroadcast(input: {
   configId: string;
   chatRowId: string;
+  mediaId?: string;
 }): Promise<{ broadcast: ReaLiveBroadcast }> {
   return reaFetch(
     '/api/rea/panel/live',

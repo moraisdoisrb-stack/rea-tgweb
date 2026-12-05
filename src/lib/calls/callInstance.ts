@@ -1637,9 +1637,18 @@ export default class CallInstance extends CallInstanceBase<{
         this.playRemoteAudio(this.p2p.audio, stream, event.track);
         this.p2p.streams.audio = stream;
       } else if(
-        event.transceiver === this.p2p.transceivers.remoteVideo || this.isRemoteContentTransceiver(event.transceiver, false)
+        // The caller negotiates its camera on a sendrecv transceiver, so the
+        // peer's video arrives on that same transceiver — not on a dedicated
+        // recvonly one (the callee's usual layout). Without this the incoming
+        // camera was dropped as "unknown transceiver" and the caller never saw
+        // the peer.
+        event.transceiver === this.p2p.transceivers.video ||
+        event.transceiver === this.p2p.transceivers.remoteVideo ||
+        this.isRemoteContentTransceiver(event.transceiver, false)
       ) {
-        this.p2p.transceivers.remoteVideo = event.transceiver;
+        if(event.transceiver !== this.p2p.transceivers.video) {
+          this.p2p.transceivers.remoteVideo = event.transceiver;
+        }
         this.p2p.remoteMediaState.videoState = 'active';
         this.p2p.streams.video = stream;
       } else if(
@@ -2392,6 +2401,33 @@ export default class CallInstance extends CallInstanceBase<{
         buildSsrc(mainVideoContent, remoteVideoMid, true),
         buildSsrc(presentationContent, remotePresentationMid, true, true)
       ];
+    // A peer that answers with its camera off lists only audio in its contents.
+    // Rebuilding that answer without our video section would reject the m-line
+    // and Chrome stops the sender — the peer would never receive the video it
+    // may still display (or enable later). Keep every section our offer is
+    // actively sending on, as receive-only from the peer's side.
+    const answeredMids = new Set(entries.map((entry) => entry.mid));
+    if(isAnswer) {
+      this.getLocalOfferSections()?.forEach((section) => {
+        if(section.kind !== 'audio' && section.kind !== 'video') return;
+        const mid = section.mid;
+        if(!mid || answeredMids.has(mid)) return;
+        const direction = getSdpDirection(section);
+        if(getSdpPort(section) === 0 || (direction !== 'sendonly' && direction !== 'sendrecv')) return;
+        answeredMids.add(mid);
+        entries.push({
+          isVideo: section.kind === 'video',
+          isPresentation: mid === mids.presentation,
+          isMain: false,
+          isRemoved: false,
+          userId: '0',
+          endpoint: mid,
+          mid,
+          sourceGroups: [],
+          isLocalOnly: true
+        });
+      });
+    }
     if(!isAnswer && this.shouldAddLocalAudioOfferSection(entries, mids)) {
       entries.push({
         ...buildSsrc(undefined, mids.audio, false),

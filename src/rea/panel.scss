@@ -123,15 +123,30 @@
   padding: 0 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   overflow-x: auto;
-  scrollbar-width: none;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 85, 247, 0.45) transparent;
 
   &::-webkit-scrollbar {
-    display: none;
+    height: 4px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(168, 85, 247, 0.45);
+    border-radius: 999px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
   }
 }
 
 .rea-tab {
   flex: 0 0 auto;
+  white-space: nowrap;
   padding: 10px 9px 9px;
   border: 0;
   border-bottom: 2px solid transparent;

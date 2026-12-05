@@ -23,6 +23,7 @@ import {
   type ReaAgentPanel,
   type ReaAgentPatch,
   type ReaFan,
+  type ReaLiveChannel,
   type ReaLivePanel,
 } from './bridge';
 import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
@@ -85,6 +86,8 @@ type PanelState = {
   liveBusy: boolean;
   liveConfigId: string;
   liveChatId: string;
+  /** Vídeo escolhido para ir ao ar (vazio = o vídeo da configuração). */
+  liveMediaId: string;
   liveNotice: string | null;
   liveError: string | null;
   /** Configuração salva usada como câmera na chamada DM (vazio = câmera real). */
@@ -129,6 +132,7 @@ const state: PanelState = {
   liveBusy: false,
   liveConfigId: '',
   liveChatId: '',
+  liveMediaId: '',
   liveNotice: null,
   liveError: null,
   callVirtualConfigId: '',
@@ -255,6 +259,11 @@ function renderTabs(): void {
     ([key, label]) =>
       `<button type="button" class="rea-tab${state.tab === key ? ' is-active' : ''}" data-action="tab:${key}">${label}</button>`,
   ).join('');
+  // Com muitas abas, a ativa pode ficar fora da faixa visível ao reabrir o quadro.
+  const host = tabsHost;
+  requestAnimationFrame(() => {
+    host.querySelector('.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 }
 
 function profileCard(): string {
@@ -568,24 +577,90 @@ function renderCallSection(): string {
     </div>`;
 }
 
-/** Grupo/canal: chamada e live nativas do Telegram, sem depender do CRM. */
+/** Canal aberto no Telegram localizado na lista de canais do CRM. */
+function currentChannelRow(): ReaLiveChannel | null {
+  const data = state.live;
+  if (!data) return null;
+  const username = state.info?.username?.replace(/^@/, '').toLowerCase() || null;
+  const digits = (value: string | null) => (value ? value.replace(/^-100/, '').replace(/\D/g, '') : '');
+  const peerDigits = digits(state.peerId);
+  return (
+    data.channels.find(
+      (item) =>
+        (username && item.username && item.username.toLowerCase() === username) ||
+        (peerDigits && item.chatId && digits(item.chatId) === peerDigits),
+    ) ?? null
+  );
+}
+
+/** Grupo/canal: chamada e transmissão nativas do Telegram, sem depender do CRM. */
 function renderTelegramChatSection(): string {
   const isChannel = Boolean(appImManager.chat?.isChannel);
   const name = state.info?.name ?? (isChannel ? 'este canal' : 'este grupo');
-  const rtmp = IS_LIVE_STREAM_SUPPORTED
-    ? `<button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="native:rtmp" ${state.liveBusy ? 'disabled' : ''}>
-        Transmitir com RTMP (Telegram)
-      </button>
-      <p class="rea-empty">Abre a live do Telegram com URL e chave para o OBS/ffmpeg. Abaixo, o vídeo salvo é transmitido pelo motor do CRM.</p>`
-    : '<p class="rea-empty">Este navegador está sem service worker, então a live RTMP nativa do Telegram não abre aqui. Use a transmissão pelo CRM abaixo.</p>';
-  return `
+  if (!isChannel) {
+    return `
     <div class="rea-section">
       <h3 class="rea-section-title">Chamada e transmissão no Telegram</h3>
       <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${state.liveBusy ? 'disabled' : ''}>
-        ${isChannel ? 'Iniciar live do Telegram no canal' : 'Iniciar videochat no grupo'}
+        Iniciar videochat no grupo
       </button>
-      ${rtmp}
       <p class="rea-empty">${esc(name)} · a chamada abre pelo Telegram; a transmissão com vídeo salvo continua na seção abaixo.</p>
+    </div>`;
+  }
+
+  const data = state.live;
+  const configs = data?.configs ?? [];
+  const videos = data?.videos ?? [];
+  const config = configs.find((item) => item.id === state.liveConfigId) ?? configs[0] ?? null;
+  const effectiveMediaId = state.liveMediaId || config?.mediaId || '';
+  const target = currentChannelRow();
+  const videoOptions = videos
+    .map(
+      (item) =>
+        `<option value="${esc(item.id)}"${item.id === effectiveMediaId ? ' selected' : ''}>${esc(item.title)}</option>`,
+    )
+    .join('');
+  const configOptions = configs
+    .map(
+      (item) =>
+        `<option value="${esc(item.id)}"${config?.id === item.id ? ' selected' : ''}>${esc(item.name)}</option>`,
+    )
+    .join('');
+  const ready = Boolean(getSession() && data && config && effectiveMediaId && target);
+  const status = !getSession()
+    ? '<p class="rea-error">Abra esta página pelo botão Telegram no Nexo para transmitir com vídeo salvo.</p>'
+    : !data
+      ? '<p class="rea-empty">Carregando vídeos e canais do CRM…</p>'
+      : !config || !videos.length
+        ? '<p class="rea-error">Nenhum vídeo na biblioteca do CRM. Envie o vídeo em Mídia → Vídeo no Nexo.</p>'
+        : !target
+          ? '<p class="rea-error">Este canal ainda não está sincronizado no CRM. Conecte-o em Inboxes → Canais no Nexo.</p>'
+          : '';
+
+  return `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Live do Telegram no canal</h3>
+      ${
+        data && config
+          ? `<div class="rea-field">
+              <label for="rea-current-live-media">Vídeo da live</label>
+              <select id="rea-current-live-media" data-field="live-media" ${state.liveBusy ? 'disabled' : ''}>${videoOptions}</select>
+            </div>
+            <div class="rea-field">
+              <label for="rea-current-live-config">Ajustes (espera, loop, blur)</label>
+              <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
+            </div>`
+          : ''
+      }
+      ${status}
+      <button type="button" class="rea-btn is-primary is-block" data-action="live:start-current" ${ready && !state.liveBusy ? '' : 'disabled'}>
+        ${state.liveBusy ? 'Iniciando…' : 'Iniciar live do Telegram no canal'}
+      </button>
+      <p class="rea-empty">Abre a live do canal pelo motor do CRM já transmitindo o vídeo escolhido.</p>
+      <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="native:rtmp" ${state.liveBusy ? 'disabled' : ''}>
+        Live nativa por OBS/RTMP
+      </button>
+      <p class="rea-empty">${esc(name)} · a opção nativa entrega URL e chave para o OBS; não usa o vídeo da biblioteca.</p>
     </div>`;
 }
 
@@ -703,10 +778,19 @@ function renderLiveTab(): string {
   } else if (data.channels.length === 0) {
     body = '<p class="rea-empty">Nenhum canal conectado e ativo. Conecte o canal em Inboxes → Canais no CRM.</p>';
   } else {
+    const videos = data.videos ?? [];
+    const effectiveMediaId = state.liveMediaId || selectedConfig?.mediaId || '';
+    const selectedVideo = videos.find((item) => item.id === effectiveMediaId) ?? null;
+    const videoOptions = videos
+      .map(
+        (item) =>
+          `<option value="${esc(item.id)}"${item.id === effectiveMediaId ? ' selected' : ''}>${esc(item.title)}</option>`,
+      )
+      .join('');
     const configOptions = data.configs
       .map(
         (item) =>
-          `<option value="${esc(item.id)}"${selectedConfig?.id === item.id ? ' selected' : ''}>${esc(item.name)} — ${esc(item.mediaTitle)}</option>`,
+          `<option value="${esc(item.id)}"${selectedConfig?.id === item.id ? ' selected' : ''}>${esc(item.name)}</option>`,
       )
       .join('');
     const channelOptions = data.channels
@@ -716,7 +800,7 @@ function renderLiveTab(): string {
       )
       .join('');
     const summary = selectedConfig
-      ? `<p class="rea-empty">${esc(selectedConfig.mediaTitle)} · ${esc(formatWait(selectedConfig.waitingSeconds))}${
+      ? `<p class="rea-empty">${esc(selectedVideo?.title ?? selectedConfig.mediaTitle)} · ${esc(formatWait(selectedConfig.waitingSeconds))}${
           selectedConfig.blurEnabled ? ' · blur' : ''
         }${selectedConfig.loopEnabled ? ' · loop' : ''}${
           selectedConfig.autoStopEnabled
@@ -726,7 +810,11 @@ function renderLiveTab(): string {
       : '';
     body = `
       <div class="rea-field">
-        <label for="rea-live-config">Configuração de vídeo</label>
+        <label for="rea-live-media">Vídeo da transmissão</label>
+        <select id="rea-live-media" data-field="live-media">${videoOptions}</select>
+      </div>
+      <div class="rea-field">
+        <label for="rea-live-config">Ajustes (espera, loop, blur)</label>
         <select id="rea-live-config" data-field="live-config">${configOptions}</select>
       </div>
       <div class="rea-field">
@@ -735,7 +823,7 @@ function renderLiveTab(): string {
       </div>
       ${summary}
       <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:start" ${
-        state.liveBusy || !accountReady || !motorReady || !selectedConfig || !selectedChat ? 'disabled' : ''
+        state.liveBusy || !accountReady || !motorReady || !selectedConfig || !selectedVideo || !selectedChat ? 'disabled' : ''
       }>
         ${state.liveBusy ? 'Iniciando…' : 'Iniciar transmissão'}
       </button>`;
@@ -1560,6 +1648,12 @@ async function loadLive(force = false, quiet = false): Promise<void> {
     if (!state.liveChatId || !data.channels.some((item) => item.id === state.liveChatId)) {
       state.liveChatId = data.channels[0]?.id ?? '';
     }
+    if (
+      state.liveMediaId &&
+      !(data.videos ?? []).some((item) => item.id === state.liveMediaId)
+    ) {
+      state.liveMediaId = '';
+    }
   } catch (error) {
     state.liveError = error instanceof Error ? error.message : 'Falha ao carregar a transmissão';
   } finally {
@@ -1656,32 +1750,30 @@ async function openNativeRtmp(): Promise<void> {
   }
 }
 
-async function startLiveBroadcast(): Promise<void> {
-  const data = state.live;
-  if (!data || state.liveBusy) return;
-  const config = data.configs.find((item) => item.id === state.liveConfigId);
-  const channel = data.channels.find((item) => item.id === state.liveChatId);
-  if (!config) {
-    state.liveError = 'Escolha uma configuração de vídeo.';
-    render();
-    return;
-  }
-  if (!channel) {
-    state.liveError = 'Escolha um canal de destino.';
-    render();
-    return;
-  }
+/** Envia o start ao CRM e atualiza a lista de transmissões. */
+async function beginBroadcast(
+  configId: string,
+  channel: ReaLiveChannel,
+  mediaId: string,
+): Promise<void> {
+  if (state.liveBusy) return;
   state.liveBusy = true;
   state.liveError = null;
   state.liveNotice = null;
   render();
   try {
-    const result = await startReaBroadcast({ configId: config.id, chatRowId: channel.id });
+    const result = await startReaBroadcast({ configId, chatRowId: channel.id, mediaId });
     state.liveNotice = `Transmissão iniciada em ${channel.title}.`;
-    state.live = {
-      ...data,
-      broadcasts: [result.broadcast, ...data.broadcasts.filter((item) => item.id !== result.broadcast.id)],
-    };
+    const data = state.live;
+    if (data) {
+      state.live = {
+        ...data,
+        broadcasts: [
+          result.broadcast,
+          ...data.broadcasts.filter((item) => item.id !== result.broadcast.id),
+        ],
+      };
+    }
   } catch (error) {
     state.liveError = error instanceof Error ? error.message : 'Falha ao iniciar a transmissão';
   } finally {
@@ -1691,6 +1783,61 @@ async function startLiveBroadcast(): Promise<void> {
     if (failure) state.liveError = failure;
     render();
   }
+}
+
+async function startLiveBroadcast(): Promise<void> {
+  const data = state.live;
+  if (!data || state.liveBusy) return;
+  const config = data.configs.find((item) => item.id === state.liveConfigId);
+  const channel = data.channels.find((item) => item.id === state.liveChatId);
+  if (!config) {
+    state.liveError = 'Escolha uma configuração de transmissão.';
+    render();
+    return;
+  }
+  const mediaId = state.liveMediaId || config.mediaId;
+  if (!mediaId || !(data.videos ?? []).some((item) => item.id === mediaId)) {
+    state.liveError = 'Escolha o vídeo da transmissão.';
+    render();
+    return;
+  }
+  if (!channel) {
+    state.liveError = 'Escolha um canal de destino.';
+    render();
+    return;
+  }
+  await beginBroadcast(config.id, channel, mediaId);
+}
+
+/** Botão do canal aberto: transmite já, com o vídeo e ajustes escolhidos. */
+async function startCurrentChannelLive(): Promise<void> {
+  if (state.liveBusy) return;
+  if (!state.live) await loadLive(true);
+  const data = state.live;
+  if (!data) {
+    state.liveError = 'Não foi possível carregar os vídeos e canais do CRM.';
+    render();
+    return;
+  }
+  const config = data.configs.find((item) => item.id === state.liveConfigId) ?? data.configs[0];
+  if (!config) {
+    state.liveError = 'Nenhuma configuração de transmissão no CRM. Crie uma em Transmissão ao Vivo.';
+    render();
+    return;
+  }
+  const mediaId = state.liveMediaId || config.mediaId;
+  if (!mediaId || !(data.videos ?? []).some((item) => item.id === mediaId)) {
+    state.liveError = 'Escolha o vídeo da live.';
+    render();
+    return;
+  }
+  const channel = currentChannelRow();
+  if (!channel) {
+    state.liveError = 'Este canal não está sincronizado no CRM. Conecte-o em Inboxes → Canais.';
+    render();
+    return;
+  }
+  await beginBroadcast(config.id, channel, mediaId);
 }
 
 async function stopLiveBroadcast(broadcastId: string): Promise<void> {
@@ -1740,6 +1887,16 @@ export function mountPanel(): void {
 
   content = panel.querySelector('.rea-content');
   tabsHost = panel.querySelector('.rea-tabs');
+
+  // Roda do mouse na faixa de abas rola na horizontal (o trackpad já rola;
+  // sem isso, abas escondidas só apareciam com Shift+scroll).
+  tabsHost?.addEventListener('wheel', (event) => {
+    const host = tabsHost;
+    if (!host || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (host.scrollWidth <= host.clientWidth) return;
+    host.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
 
   // Mídia remota pode falhar (URL assinada expirada, rede): nada de ícone de
   // imagem quebrada. Avatar cai para as iniciais; o resto some no CSS.
@@ -1853,6 +2010,8 @@ export function mountPanel(): void {
       void openNativeRtmp();
     } else if (action === 'live:start') {
       void startLiveBroadcast();
+    } else if (action === 'live:start-current') {
+      void startCurrentChannelLive();
     } else if (action.startsWith('live:stop:')) {
       void stopLiveBroadcast(action.slice(10));
     }
@@ -1904,6 +2063,9 @@ export function mountPanel(): void {
       render();
     } else if (field === 'live-config') {
       state.liveConfigId = inputValue(element);
+      render();
+    } else if (field === 'live-media') {
+      state.liveMediaId = inputValue(element);
       render();
     } else if (field === 'live-chat') {
       state.liveChatId = inputValue(element);
