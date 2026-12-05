@@ -24,7 +24,9 @@ import {
   type ReaAgentPatch,
   type ReaFan,
   type ReaLiveChannel,
+  type ReaLiveConfig,
   type ReaLivePanel,
+  type ReaLiveVideo,
 } from './bridge';
 import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
 import { startVirtualCamera, stopVirtualCamera } from './virtualCamera';
@@ -593,27 +595,42 @@ function currentChannelRow(): ReaLiveChannel | null {
   );
 }
 
-/** Grupo/canal: chamada e transmissão nativas do Telegram, sem depender do CRM. */
+/** Vídeo salvo escolhido, comum aos Módulos 1 (live) e 2 (videochat). */
+function selectedLiveVideo(): {
+  data: ReaLivePanel | null;
+  videos: ReaLiveVideo[];
+  configs: ReaLiveConfig[];
+  config: ReaLiveConfig | null;
+  video: ReaLiveVideo | null;
+} {
+  const data = state.live;
+  const videos = data?.videos ?? [];
+  const configs = data?.configs ?? [];
+  const config = configs.find((item) => item.id === state.liveConfigId) ?? configs[0] ?? null;
+  const mediaId = state.liveMediaId || config?.mediaId || videos[0]?.id || '';
+  const video = videos.find((item) => item.id === mediaId) ?? videos[0] ?? null;
+  return { data, videos, configs, config, video };
+}
+
+function virtualCameraActiveBlock(): string {
+  return state.callVirtualName
+    ? `<p class="rea-chip rea-ok" style="margin-top:8px">Câmera virtual ativa: ${esc(state.callVirtualName)}</p>
+       <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="virtual:stop">
+         Voltar à câmera real
+       </button>`
+    : '';
+}
+
+/**
+ * Grupo/canal: Módulo 1 (live com vídeo gravado pelo motor do CRM) e Módulo 2
+ * (videochat em tempo real do Telegram, com o mesmo vídeo como câmera).
+ */
 function renderTelegramChatSection(): string {
   const isChannel = Boolean(appImManager.chat?.isChannel);
   const name = state.info?.name ?? (isChannel ? 'este canal' : 'este grupo');
-  if (!isChannel) {
-    return `
-    <div class="rea-section">
-      <h3 class="rea-section-title">Chamada e transmissão no Telegram</h3>
-      <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${state.liveBusy ? 'disabled' : ''}>
-        Iniciar videochat no grupo
-      </button>
-      <p class="rea-empty">${esc(name)} · a chamada abre pelo Telegram; a transmissão com vídeo salvo continua na seção abaixo.</p>
-    </div>`;
-  }
-
-  const data = state.live;
-  const configs = data?.configs ?? [];
-  const videos = data?.videos ?? [];
-  const config = configs.find((item) => item.id === state.liveConfigId) ?? configs[0] ?? null;
-  const effectiveMediaId = state.liveMediaId || config?.mediaId || '';
-  const target = currentChannelRow();
+  const { data, videos, configs, config, video } = selectedLiveVideo();
+  const hasSession = Boolean(getSession());
+  const effectiveMediaId = video?.id ?? '';
   const videoOptions = videos
     .map(
       (item) =>
@@ -626,38 +643,79 @@ function renderTelegramChatSection(): string {
         `<option value="${esc(item.id)}"${config?.id === item.id ? ' selected' : ''}>${esc(item.name)}</option>`,
     )
     .join('');
-  const ready = Boolean(getSession() && data && config && effectiveMediaId && target);
-  const status = !getSession()
-    ? '<p class="rea-error">Abra esta página pelo botão Telegram no Nexo para transmitir com vídeo salvo.</p>'
-    : !data
+  const target = isChannel ? currentChannelRow() : null;
+
+  const mediaField =
+    data && videos.length
+      ? `<div class="rea-field">
+          <label for="rea-current-live-media">Vídeo salvo (Módulos 1 e 2)</label>
+          <select id="rea-current-live-media" data-field="live-media" ${state.liveBusy ? 'disabled' : ''}>${videoOptions}</select>
+        </div>`
+      : '';
+  const status = !hasSession
+    ? '<p class="rea-error">Abra esta página pelo botão Telegram no Nexo para usar os vídeos salvos.</p>'
+    : !data && state.liveLoading
       ? '<p class="rea-empty">Carregando vídeos e canais do CRM…</p>'
-      : !config || !videos.length
-        ? '<p class="rea-error">Nenhum vídeo na biblioteca do CRM. Envie o vídeo em Mídia → Vídeo no Nexo.</p>'
-        : !target
-          ? '<p class="rea-error">Este canal ainda não está sincronizado no CRM. Conecte-o em Inboxes → Canais no Nexo.</p>'
+      : !data
+        ? '<p class="rea-error">Não foi possível carregar os vídeos e canais do CRM.</p>'
+        : !videos.length
+          ? '<p class="rea-error">Nenhum vídeo na biblioteca do CRM. Envie o vídeo em Mídia → Vídeo no Nexo.</p>'
           : '';
+  const module2Ready = Boolean(hasSession && data && video);
+  const module2Caption = isChannel
+    ? `Entra no videochat do canal com o vídeo escolhido no lugar da sua câmera; participantes, mute e saída ficam no painel nativo do Telegram. O microfone é o deste navegador.`
+    : `Entra no videochat de ${esc(name)} com o vídeo escolhido no lugar da sua câmera; participantes, mute e saída ficam no painel nativo do Telegram. O microfone é o deste navegador.`;
+
+  const module2 = `
+    <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${module2Ready && !state.liveBusy ? '' : 'disabled'}>
+      ${state.liveBusy ? 'Preparando…' : 'Módulo 2 · Abrir videochat com vídeo gravado'}
+    </button>
+    <p class="rea-empty">${module2Caption}</p>
+    ${virtualCameraActiveBlock()}`;
+
+  if (!isChannel) {
+    return `
+    <div class="rea-section">
+      <h3 class="rea-section-title">Videochat do Telegram no grupo</h3>
+      ${mediaField}
+      ${status}
+      ${module2}
+      <p class="rea-empty">Módulo 1 (live com vídeo gravado) transmite em canais; em grupos o Telegram usa o videochat em tempo real.</p>
+    </div>`;
+  }
+
+  const module1Extra = !data
+    ? ''
+    : !config
+      ? '<p class="rea-error">Nenhuma configuração de transmissão no CRM. Crie uma em Transmissão ao Vivo no Nexo.</p>'
+      : !target
+        ? '<p class="rea-error">Este canal ainda não está sincronizado no CRM. Conecte-o em Inboxes → Canais no Nexo.</p>'
+        : '';
+  const module1Ready = Boolean(hasSession && data && config && video && target);
 
   return `
     <div class="rea-section">
-      <h3 class="rea-section-title">Live do Telegram no canal</h3>
+      <h3 class="rea-section-title">Transmissão do Telegram no canal</h3>
+      ${mediaField}
+      ${status}
+      <h4 class="rea-section-title" style="margin-top:16px">Módulo 1 · Live com vídeo gravado</h4>
       ${
         data && config
           ? `<div class="rea-field">
-              <label for="rea-current-live-media">Vídeo da live</label>
-              <select id="rea-current-live-media" data-field="live-media" ${state.liveBusy ? 'disabled' : ''}>${videoOptions}</select>
-            </div>
-            <div class="rea-field">
-              <label for="rea-current-live-config">Ajustes (espera, loop, blur)</label>
+              <label for="rea-current-live-config">Ajustes da live (espera, loop, blur)</label>
               <select id="rea-current-live-config" data-field="live-config" ${state.liveBusy ? 'disabled' : ''}>${configOptions}</select>
             </div>`
           : ''
       }
-      ${status}
-      <button type="button" class="rea-btn is-primary is-block" data-action="live:start-current" ${ready && !state.liveBusy ? '' : 'disabled'}>
-        ${state.liveBusy ? 'Iniciando…' : 'Iniciar live do Telegram no canal'}
+      ${module1Extra}
+      <button type="button" class="rea-btn is-primary is-block" data-action="live:start-current" ${module1Ready && !state.liveBusy ? '' : 'disabled'}>
+        ${state.liveBusy ? 'Preparando…' : 'Módulo 1 · Iniciar live com vídeo gravado'}
       </button>
       <p class="rea-empty">Abre a live do canal pelo motor do CRM já transmitindo o vídeo escolhido.</p>
-      <button type="button" class="rea-btn is-block" style="margin-top:8px" data-action="native:rtmp" ${state.liveBusy ? 'disabled' : ''}>
+      <h4 class="rea-section-title" style="margin-top:16px">Módulo 2 · Videochat em tempo real</h4>
+      ${module2}
+      <h4 class="rea-section-title" style="margin-top:16px">Avançado</h4>
+      <button type="button" class="rea-btn is-block" data-action="native:rtmp" ${state.liveBusy ? 'disabled' : ''}>
         Live nativa por OBS/RTMP
       </button>
       <p class="rea-empty">${esc(name)} · a opção nativa entrega URL e chave para o OBS; não usa o vídeo da biblioteca.</p>
@@ -825,7 +883,7 @@ function renderLiveTab(): string {
       <button type="button" class="rea-btn is-primary is-block" style="margin-top:10px" data-action="live:start" ${
         state.liveBusy || !accountReady || !motorReady || !selectedConfig || !selectedVideo || !selectedChat ? 'disabled' : ''
       }>
-        ${state.liveBusy ? 'Iniciando…' : 'Iniciar transmissão'}
+        ${state.liveBusy ? 'Iniciando…' : 'Módulo 1 · Iniciar transmissão'}
       </button>`;
   }
 
@@ -1702,7 +1760,11 @@ async function startVideoCall(): Promise<void> {
   }
 }
 
-/** Videochat nativo do Telegram no grupo/canal aberto (não usa o motor do CRM). */
+/**
+ * Módulo 2: entra no videochat do Telegram com o vídeo salvo escolhido no
+ * lugar da câmera. O vídeo é ligado antes do join para o Telegram receber a
+ * faixa virtual já na entrada da chamada.
+ */
 async function startNativeVideoChat(): Promise<void> {
   const peerId = appImManager.chat?.peerId;
   if (!peerId || peerId.isUser()) {
@@ -1711,14 +1773,35 @@ async function startNativeVideoChat(): Promise<void> {
     return;
   }
   if (state.liveBusy) return;
+  if (!state.live && !state.liveLoading) await loadLive(true);
+  const { video } = selectedLiveVideo();
+  if (!video) {
+    state.liveError = state.live
+      ? 'Escolha o vídeo salvo que vai ao ar no videochat.'
+      : 'Não foi possível carregar os vídeos do CRM.';
+    render();
+    return;
+  }
+  const name = state.info?.name ?? 'o chat';
   state.liveBusy = true;
   state.liveError = null;
   state.liveNotice = null;
   render();
   try {
-    await appImManager.joinGroupCall(peerId);
-    state.liveNotice = 'Videochat do Telegram aberto neste chat.';
+    const url = await reaMediaUrl(video.id);
+    await startVirtualCamera(url);
+    state.callVirtualName = video.title;
+    try {
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true });
+    } catch (error) {
+      stopVirtualCamera();
+      state.callVirtualName = null;
+      throw error;
+    }
+    state.liveNotice = `Módulo 2 · Videochat aberto em ${name} com "${video.title}" no lugar da câmera.`;
   } catch (error) {
+    stopVirtualCamera();
+    state.callVirtualName = null;
     state.liveError =
       error instanceof Error ? error.message : 'Falha ao abrir o videochat do Telegram';
   } finally {

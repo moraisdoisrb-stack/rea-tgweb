@@ -2476,7 +2476,11 @@ export class AppImManager extends EventListenerBase<{
     return joinAs;
   }
 
-  public joinGroupCall(peerId: PeerId, groupCallId?: GroupCallId): Promise<void> {
+  public joinGroupCall(
+    peerId: PeerId,
+    groupCallId?: GroupCallId,
+    options?: {joinVideo?: boolean}
+  ): Promise<void> {
     preloadNoiseSuppression();
     // * the account the call is joined on: the tab can switch to another while this waits its turn
     const account = captureCallAccount(this.managers);
@@ -2528,7 +2532,7 @@ export class AppImManager extends EventListenerBase<{
 
       const call: MyGroupCall = (chatFull.call as InputGroupCall.inputGroupCall) ||
         await managers.appGroupCallsManager.createGroupCall(chatId);
-      await groupCallsController.joinGroupCall(chatId, call.id, true, false, undefined, account, joinAs);
+      await groupCallsController.joinGroupCall(chatId, call.id, true, false, options?.joinVideo, account, joinAs);
     });
   }
 

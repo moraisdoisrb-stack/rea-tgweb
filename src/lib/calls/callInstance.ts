@@ -246,6 +246,12 @@ export default class CallInstance extends CallInstanceBase<{
   // The stopped engine's stats log, uploaded after the hang-up.
   private callStatsReport: P2PCallStatsReport | undefined;
 
+  // An outgoing video call starts audio-only, like native tgcalls: the camera
+  // enters through a renegotiation after the call is up. Carrying the video
+  // m-line in the first offer left the native callee stuck on "Connecting..."
+  // until it dropped the call.
+  private deferOutgoingVideo = false;
+
   private joined: boolean;
   private p2pConnectionState: RTCPeerConnectionState;
   private outputMediaState: CallMediaState;
@@ -1612,6 +1618,7 @@ export default class CallInstance extends CallInstanceBase<{
       });
       if(this.p2p?.connection === conn) {
         this.p2p.recovery.setConnectionState(conn.connectionState, conn.iceConnectionState);
+        this.maybeStartDeferredCamera(conn);
       }
     };
 
@@ -1670,6 +1677,7 @@ export default class CallInstance extends CallInstanceBase<{
 
     conn.oniceconnectionstatechange = () => {
       this.onIceConnectionStateChange(conn);
+      this.maybeStartDeferredCamera(conn);
     };
 
     conn.ondatachannel = (event) => {
@@ -1684,7 +1692,12 @@ export default class CallInstance extends CallInstanceBase<{
 
     await this.toggleStream('audio', true);
 
-    if(shouldStartVideo) {
+    // Native tgcalls opens an outgoing call with audio only; its callee treats
+    // a video section in the first offer as not negotiated and keeps the call
+    // "Connecting...". The caller's camera is therefore added right after the
+    // first answer (applyRemoteNegotiation), in a fresh offer.
+    this.deferOutgoingVideo = isOutgoing && shouldStartVideo;
+    if(shouldStartVideo && !isOutgoing) {
       await this.toggleStream('video', true);
     }
 
@@ -1798,6 +1811,8 @@ export default class CallInstance extends CallInstanceBase<{
 
   private stopPhoneCall() {
     if(!this.p2p) return;
+
+    this.deferOutgoingVideo = false;
 
     // The engine fakes of older tests carry none of these.
     this.p2p.recovery?.stop();
@@ -2336,6 +2351,31 @@ export default class CallInstance extends CallInstanceBase<{
     return Boolean(this.hasLocalMicrophone() ||
       getStreamTrack(this.p2p.streams.ownVideo)?.enabled ||
       getStreamTrack(this.p2p.streams.ownPresentation)?.enabled);
+  }
+
+  // The caller's camera waits until the audio connection is up: native tgcalls
+  // treats video as a channel negotiated apart from the setup, and its callee
+  // stayed on "Connecting..." with a video section in the first offer until
+  // the call dropped. Enabling the camera here renegotiates on a live call,
+  // the same step native takes when its capture starts after the setup.
+  private maybeStartDeferredCamera(connection: RTCPeerConnection) {
+    if(!this.p2p || this.p2p.connection !== connection || !this.deferOutgoingVideo) {
+      return;
+    }
+
+    const {connectionState, iceConnectionState} = connection;
+    if(
+      connectionState !== 'connected' &&
+      iceConnectionState !== 'connected' &&
+      iceConnectionState !== 'completed'
+    ) {
+      return;
+    }
+
+    this.deferOutgoingVideo = false;
+    void this.toggleStream('video', true).catch((err) => {
+      this.log.warn('starting the caller camera after setup failed', err);
+    });
   }
 
   private async bindLocalAudioToSharedRemoteOffer() {
