@@ -745,7 +745,10 @@ async function hangUpActiveCall(): Promise<void> {
     return;
   }
   const group = groupCallsController.groupCall;
-  if (group) await group.hangUp().catch(() => {});
+  // `discard = true` fecha a chamada de grupo por completo (e não só sai dela):
+  // derruba o videochat para todos e faz o Telegram postar sozinho a notificação
+  // nativa de "vídeo chat / transmissão terminada" no chat.
+  if (group) await group.hangUp(true).catch(() => {});
 }
 
 /**

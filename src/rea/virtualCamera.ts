@@ -61,10 +61,8 @@ type CameraSession = {
   blurIntensity: number;
   waitingSeconds: number;
   waitingMessage: string | null;
-  /** No videochat em grupo, a espera cobre a tela toda (sem letterbox). */
+  /** No videochat em grupo, a espera borrada cobre a tela toda (sem letterbox). */
   fillWaiting: boolean;
-  /** Cor média do primeiro frame: preenche a tela toda durante a espera no grupo. */
-  fillColor: string;
   startedAt: number;
   ended: boolean;
   rafId: number;
@@ -147,22 +145,6 @@ function endSession(reason: 'video-end' | 'max-duration'): void {
     s.options.onEnded?.(reason);
   } catch {
     /* o chamador decide o que fazer; nada para esperar aqui */
-  }
-}
-
-/** Cor média do frame do vídeo: a espera em grupo preenche a tela toda com ela. */
-function sampleFillColor(element: HTMLVideoElement): string {
-  try {
-    const probe = document.createElement('canvas');
-    probe.width = 1;
-    probe.height = 1;
-    const context = probe.getContext('2d', { willReadFrequently: true });
-    if (!context) return '#000000';
-    context.drawImage(element, 0, 0, 1, 1);
-    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
-    return `rgb(${r},${g},${b})`;
-  } catch {
-    return '#000000';
   }
 }
 
@@ -268,7 +250,6 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     waitingSeconds,
     waitingMessage: config.waitingMessage ?? null,
     fillWaiting,
-    fillColor: sampleFillColor(element),
     startedAt: performance.now(),
     ended: false,
     rafId: 0,
@@ -293,15 +274,18 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
     if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
       const waitingNow = now < s.waitingUntil;
+      context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
       if (waitingNow && s.fillWaiting) {
-        // Grupo: a espera preenche a tela toda com a cor do vídeo (sem letterbox
-        // e sem o frame por baixo), como a tela "a processar" nativa. Acaba na
-        // hora em que o vídeo inicia, que volta ao tamanho real.
-        context.filter = 'none';
-        context.fillStyle = s.fillColor;
-        context.fillRect(0, 0, canvas.width, canvas.height);
+        // Grupo: a espera desfocada cobre o canvas inteiro (cover, sem letterbox),
+        // ocupando a tela toda do lead. Acaba na hora em que o vídeo inicia, que
+        // volta ao tamanho real (contain) no frame.
+        const vw = element.videoWidth;
+        const vh = element.videoHeight;
+        const scale = Math.max(canvas.width / vw, canvas.height / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
       } else {
-        context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
         context.drawImage(element, 0, 0, canvas.width, canvas.height);
       }
       context.filter = 'none';
