@@ -18,6 +18,12 @@ export type VirtualCameraOptions = {
   config?: VirtualCameraConfig | null;
   videoTitle?: string | null;
   configName?: string | null;
+  /**
+   * Grupo/canal: durante a espera, o frame borrado preenche o canvas inteiro
+   * (sem letterbox, cobre a tela cheia do lead). Quando o vídeo entra, volta ao
+   * tamanho real. Usado só no videochat em grupo.
+   */
+  fillWaiting?: boolean;
   /** Chamado quando o vídeo/vídeo + configuração terminam. */
   onEnded?: (reason: 'video-end' | 'max-duration') => void;
 };
@@ -55,6 +61,8 @@ type CameraSession = {
   blurIntensity: number;
   waitingSeconds: number;
   waitingMessage: string | null;
+  /** No videochat em grupo, a espera borrada cobre a tela toda (sem letterbox). */
+  fillWaiting: boolean;
   startedAt: number;
   ended: boolean;
   rafId: number;
@@ -149,7 +157,12 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   const maxDurationSec = Math.max(0, Math.floor(config.maxDurationSec ?? 0));
   const autoStopEnabled = Boolean(config.autoStopEnabled) && maxDurationSec > 0;
   const blurEnabled = Boolean(config.blurEnabled) && waitingSeconds > 0;
-  const blurIntensity = Math.min(30, Math.max(2, Math.round(config.blurIntensity ?? 15)));
+  // No videochat em grupo a censura é mais forte (tela toda + blur maior).
+  const fillWaiting = Boolean(options.fillWaiting);
+  const blurIntensity = Math.min(
+    fillWaiting ? 60 : 30,
+    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 30 : 15))),
+  );
 
   const element = document.createElement('video');
   element.muted = true;
@@ -236,6 +249,7 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     blurIntensity,
     waitingSeconds,
     waitingMessage: config.waitingMessage ?? null,
+    fillWaiting,
     startedAt: performance.now(),
     ended: false,
     rafId: 0,
@@ -261,7 +275,18 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
       const waitingNow = now < s.waitingUntil;
       context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
-      context.drawImage(element, 0, 0, canvas.width, canvas.height);
+      if (waitingNow && s.fillWaiting) {
+        // Cobre a tela toda (sem letterbox), mantendo o quadrado do vídeo; quando
+        // o vídeo inicia, volta a desenhar no tamanho real (contain) no frame.
+        const vw = element.videoWidth;
+        const vh = element.videoHeight;
+        const scale = Math.max(canvas.width / vw, canvas.height / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+      } else {
+        context.drawImage(element, 0, 0, canvas.width, canvas.height);
+      }
       context.filter = 'none';
     }
 
