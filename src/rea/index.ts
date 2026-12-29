@@ -12,9 +12,10 @@ import {
   settleUrl,
   slugFor,
 } from './accountUrl';
-import { ensureReaSession, exchangeTicket, registerAccount, setConnectKey } from './bridge';
+import { ensureReaSession, exchangeTicket, registerAccount, reportChat, setConnectKey } from './bridge';
 import { startReaDelivery } from './delivery';
 import { mountPanel, setPeer, setAccountLabel, type ReaPeerInfo } from './panel';
+import readBlobAs from '@helpers/blob/readBlobAs';
 
 // Antes do boot do app: /@username vira a conta certa (?account=N).
 applyAccountPathToBoot();
@@ -41,6 +42,26 @@ function peerTarget(peerId: PeerId | null | undefined): PeerTarget | null {
 
 function currentPeer(): PeerTarget | null {
   return peerTarget(appImManager.chat?.peerId);
+}
+
+function blobToBase64(blob: Blob): Promise<string | null> {
+  return readBlobAs(blob, 'readAsDataURL').then((url: string | null) =>
+    typeof url === 'string' ? url : null,
+  );
+}
+
+/** Baixa a foto real do peer (usuário ou chat/grupo) e devolve a base64. */
+async function peerPhotoBase64(peerId: number): Promise<string | null> {
+  try {
+    const managers = appImManager.managers;
+    const photo = await managers.appPeersManager.getPeerPhoto(peerId);
+    if (!photo) return null;
+    const blob = await managers.appAvatarsManager.downloadAvatar(peerId, photo, 'photo_small');
+    if (!blob) return null;
+    return await blobToBase64(blob);
+  } catch {
+    return null;
+  }
 }
 
 function stripTicketParam(): void {
@@ -95,14 +116,27 @@ async function loadChatInfo(chatId: string): Promise<ReaPeerInfo | null> {
   try {
     const numericChatId = Number(chatId);
     if (!Number.isFinite(numericChatId)) return null;
-    const chat = (await appImManager.managers.appChatsManager.getChat(numericChatId)) as
-      | { title?: string; username?: string }
+    const managers = appImManager.managers;
+    const chat = (await managers.appChatsManager.getChat(numericChatId)) as
+      | { title?: string; username?: string; photo?: unknown; pFlags?: { creator?: boolean } }
       | undefined;
     if (!chat) return null;
+
+    let photoUrl: string | null = null;
+    try {
+      const photo = await managers.appPeersManager.getPeerPhoto(numericChatId);
+      if (photo) {
+        const blob = await managers.appAvatarsManager.downloadAvatar(numericChatId, photo, 'photo_small');
+        if (blob) photoUrl = URL.createObjectURL(blob);
+      }
+    } catch {
+      photoUrl = null;
+    }
+
     return {
       name: chat.title || 'Chat do Telegram',
       username: chat.username ?? null,
-      photoUrl: null,
+      photoUrl,
     };
   } catch {
     return null;
@@ -114,6 +148,27 @@ async function followPeer(peer: PeerTarget | null): Promise<void> {
   if (!peer) return;
   const info = peer.isUser ? await loadPeerInfo(peer.id) : await loadChatInfo(peer.id);
   if (info && currentPeer()?.id === peer.id) setPeer(peer.id, info, peer.isUser);
+  // Reporta ao CRM a foto real do canal/grupo e, quando a conta aberta é a
+  // DONA/editora, o id da conta dona — alimenta a aba Inboxes e o "Abrir".
+  if (!peer.isUser && currentPeer()?.id === peer.id) {
+    const numericChatId = Number(peer.id);
+    if (Number.isFinite(numericChatId)) {
+      const photo = await peerPhotoBase64(numericChatId).catch((): null => null);
+      const chat = (await appImManager.managers.appChatsManager.getChat(numericChatId).catch(
+        (): undefined => undefined,
+      )) as
+        | { pFlags?: { creator?: boolean } }
+        | undefined;
+      const creatorUserId = chat?.pFlags?.creator
+        ? String(appImManager.myId.toUserId())
+        : null;
+      if (photo || creatorUserId) {
+        void reportChat({ chatId: String(numericChatId), photo, creatorUserId }).catch((cause) =>
+          console.warn('[rea] foto/dona do chat não reportada ao CRM', cause),
+        );
+      }
+    }
+  }
 }
 
 async function readAccount(peerId: number | string): Promise<AccountIdentity | null> {
@@ -175,12 +230,15 @@ async function tryRegisterAccount(): Promise<void> {
   try {
     const identity = await readAccount(myId);
     if (!identity) return;
+    // Foto real do próprio perfil (base64), para a aba Inboxes do CRM.
+    const photo = await peerPhotoBase64(Number(myId.toUserId())).catch((): null => null);
     await registerAccount({
       userId: String(myId),
       username: identity.username,
       firstName: identity.firstName || null,
       lastName: identity.lastName,
       phone: identity.phone,
+      photo,
     });
     registeredAccounts.add(String(myId));
   } catch (cause) {

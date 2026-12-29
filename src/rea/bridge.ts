@@ -429,6 +429,8 @@ export type ReaAccountProfile = {
   firstName?: string | null;
   lastName?: string | null;
   phone?: string | null;
+  /** Foto real do perfil da conta (data:image/...;base64), para a aba Inboxes. */
+  photo?: string | null;
 };
 
 export function registerAccount(profile: ReaAccountProfile): Promise<{
@@ -437,6 +439,19 @@ export function registerAccount(profile: ReaAccountProfile): Promise<{
   return reaFetch('/api/rea/account', {
     method: 'POST',
     body: JSON.stringify(profile),
+  });
+}
+
+/** Reporta ao CRM a foto real do canal/grupo aberto e, quando a conta aberta é
+ * a DONA/editora, o id da conta dona (para o "Abrir" cair na conta certa). */
+export function reportChat(input: {
+  chatId: string;
+  photo?: string | null;
+  creatorUserId?: string | null;
+}): Promise<{ chat: { id: string; ownerAccountId: string | null } }> {
+  return reaFetch('/api/rea/chat/report', {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
 }
 
