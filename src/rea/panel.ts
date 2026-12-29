@@ -748,38 +748,20 @@ async function hangUpActiveCall(): Promise<void> {
   if (group) await group.hangUp().catch(() => {});
 }
 
-/** Formata a duração da chamada em minutos (pelo menos 1 min). */
-function formatDurationMinutes(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
-  const minutes = Math.max(1, Math.round(total / 60));
-  return minutes === 1 ? '1 minuto' : `${minutes} minutos`;
-}
-
-/** Avisa no próprio grupo/canal, via a conta logada no tweb, que o videochat encerrou. */
-async function notifyVideoChatEndedOnChannel(peerId: PeerId, seconds: number): Promise<void> {
-  try {
-    await appImManager.managers.appMessagesManager.sendText({
-      peerId,
-      text: `Vídeo chat encerrado · durou ${formatDurationMinutes(seconds)}.`,
-    });
-  } catch {
-    // O aviso é cosmético no chat; o encerramento da chamada não depende dele.
-  }
-}
-
-/** Vídeo terminou (ou tempo máximo): encerra a chamada, como no Módulo 1. */
+/**
+ * Vídeo terminou (ou tempo máximo): encerra a chamada, como no Módulo 1. O
+ * próprio Telegram dispara a notificação nativa "transmissão/vídeo chat
+ * terminada" no chat quando a chamada fecha; não enviamos texto nenhum.
+ */
 function endVideoCall(reason: 'video-end' | 'max-duration'): void {
   const label =
     reason === 'max-duration'
       ? 'Tempo máximo da configuração atingido'
       : 'Vídeo finalizado com o loop desligado';
-  const elapsed = getVirtualCameraStatus()?.elapsedSeconds ?? 0;
-  const channelPeer = state.peerIsUser === false ? appImManager.chat?.peerId : null;
   void hangUpActiveCall().finally(() => {
     stopVirtualCamera();
     state.callVirtualName = null;
     virtualCallSeen = false;
-    if (channelPeer) void notifyVideoChatEndedOnChannel(channelPeer, elapsed);
     const message = `${label}: chamada encerrada.`;
     if (state.peerIsUser === false) state.liveNotice = message;
     else state.notice = message;
@@ -859,13 +841,10 @@ function virtualStatusCard(): string {
 }
 
 function endActiveCallFromPanel(): void {
-  const elapsed = getVirtualCameraStatus()?.elapsedSeconds ?? 0;
-  const channelPeer = state.peerIsUser === false ? appImManager.chat?.peerId : null;
   void hangUpActiveCall().finally(() => {
     stopVirtualCamera();
     state.callVirtualName = null;
     virtualCallSeen = false;
-    if (channelPeer) void notifyVideoChatEndedOnChannel(channelPeer, elapsed);
     if (state.peerIsUser === false) state.liveNotice = 'Chamada encerrada.';
     else state.notice = 'Chamada encerrada.';
     render();
