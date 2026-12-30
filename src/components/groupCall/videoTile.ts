@@ -18,6 +18,7 @@ import {getGroupCallParticipantMutedState} from '.';
 import GroupCallParticipantMutedIcon from '@components/groupCall/participantMutedIcon';
 import GroupCallParticipantStatusElement from '@components/groupCall/participantStatus';
 import {GROUP_CALL_DEFAULT_TILE_SIZE, GroupCallTileRect, GroupCallTileSize, getVideoBox} from '@components/groupCall/videoLayout';
+import {isVirtualCameraWaiting} from '../../rea/virtualCamera';
 
 export type GroupCallVideoTileType = 'video' | 'presentation';
 export type GroupCallVideoTileGeometry = {rect: GroupCallTileRect, video: GroupCallTileSize};
@@ -56,6 +57,9 @@ export default class GroupCallVideoTile {
   private isSpeaking = false;
   private hasFrame = false;
   private isPaused = false;
+  // the operator's own tile, hidden during the virtual-camera waiting so only the
+  // fullscreen blurred wait shows (no central video over it)
+  private readonly isSelf: boolean;
   // the video's shape the current geometry was worked out for
   private placedAspect: number;
   // the picture covers the whole tile, the blur round it with it
@@ -77,6 +81,7 @@ export default class GroupCallVideoTile {
     accountNumber?: ActiveAccountNumber
   ) {
     this.peerId = getPeerId(participant.peer);
+    this.isSelf = !!participant.pFlags.self;
 
     // a native button only with the keyboard layer: it takes the focus on click
     const element = this.element = Button(className, {noRipple: true, asDiv: !Modes.a11y});
@@ -209,6 +214,14 @@ export default class GroupCallVideoTile {
       });
     }
 
+    // a espera do videochat em grupo acaba quando o vídeo começa a tocar;
+    // aí o blur nativo de baixa resolução volta ao comportamento original
+    const onPlaying = () => this.updateClasses();
+    video.addEventListener('playing', onPlaying);
+    this.middlewareHelper.get().onDestroy(() => {
+      video.removeEventListener('playing', onPlaying);
+    });
+
     if(video.paused) {
       safePlay(video);
     }
@@ -218,6 +231,12 @@ export default class GroupCallVideoTile {
     const track = (this.video.srcObject as MediaStream)?.getVideoTracks?.()[0];
     const showsVideo = this.hasFrame && !this.isPaused && !track?.muted;
     this.element.classList.toggle('has-video', showsVideo);
+    // Durante a espera do videochat em grupo com câmera virtual, o canvas já
+    // desenha o frame desfocado cobrindo a tela toda (tela parada). O blur
+    // nativo de baixa resolução atrás do tile vira uma segunda tela sobreposta,
+    // então ele é escondido nesse período. Fora da espera nada muda.
+    const waiting = this.isSelf && isVirtualCameraWaiting();
+    this.element.classList.toggle('is-rea-waiting', waiting);
   }
 
   // The tile's accessible name: whose video it is, and what a click on it does.

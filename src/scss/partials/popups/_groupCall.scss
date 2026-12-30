@@ -326,6 +326,13 @@
       opacity: 0;
     }
 
+    // Durante a espera do videochat em grupo com câmera virtual, o canvas já
+    // desenha o frame desfocado cobrindo a tela toda: o blur nativo de baixa
+    // resolução atrás do tile vira uma segunda tela sobreposta e fica oculto.
+    &.is-rea-waiting &-blur {
+      opacity: 0;
+    }
+
     &.has-video {
       .group-call-video-tile-blur,
       .group-call-video-tile-video {

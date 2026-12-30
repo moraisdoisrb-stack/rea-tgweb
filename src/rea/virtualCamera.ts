@@ -100,6 +100,18 @@ export function getVirtualAudioTrack(): MediaStreamTrack | null {
   return track ? track.clone() : null;
 }
 
+/**
+ * True só durante a espera do videochat de grupo (câmera virtual com
+ * `fillWaiting`): nesse período o canvas já desenha o frame desfocado cobrindo
+ * a tela toda, e o tile do operador esconde o vídeo central para não haver
+ * duas telas sobrepostas. Fora da espera, ou em chamadas sem câmera virtual,
+ * retorna false e nada muda.
+ */
+export function isVirtualCameraWaiting(): boolean {
+  const s = session;
+  return !!s && s.fillWaiting && !s.ended && s.waitingUntil > 0 && performance.now() < s.waitingUntil;
+}
+
 export function getVirtualCameraStatus(): VirtualCameraStatus | null {
   const s = session;
   if (!s) return null;
