@@ -18,7 +18,7 @@ import {getGroupCallParticipantMutedState} from '.';
 import GroupCallParticipantMutedIcon from '@components/groupCall/participantMutedIcon';
 import GroupCallParticipantStatusElement from '@components/groupCall/participantStatus';
 import {GROUP_CALL_DEFAULT_TILE_SIZE, GroupCallTileRect, GroupCallTileSize, getVideoBox} from '@components/groupCall/videoLayout';
-import {isVirtualCameraWaiting} from '../../rea/virtualCamera';
+import {isVirtualCameraGroup, isVirtualCameraWaiting} from '../../rea/virtualCamera';
 
 export type GroupCallVideoTileType = 'video' | 'presentation';
 export type GroupCallVideoTileGeometry = {rect: GroupCallTileRect, video: GroupCallTileSize};
@@ -151,6 +151,7 @@ export default class GroupCallVideoTile {
     this.watchFrames();
     this.updateParticipant(participant);
     this.updateAriaLabel();
+    this.trackGroupCamState();
   }
 
   /** The video's own size once it has one; until then the grid lays the tile out as 16:9. */
@@ -231,12 +232,55 @@ export default class GroupCallVideoTile {
     const track = (this.video.srcObject as MediaStream)?.getVideoTracks?.()[0];
     const showsVideo = this.hasFrame && !this.isPaused && !track?.muted;
     this.element.classList.toggle('has-video', showsVideo);
-    // Durante a espera do videochat em grupo com câmera virtual, o canvas já
-    // desenha o frame desfocado cobrindo a tela toda (tela parada). O blur
-    // nativo de baixa resolução atrás do tile vira uma segunda tela sobreposta,
-    // então ele é escondido nesse período. Fora da espera nada muda.
-    const waiting = this.isSelf && isVirtualCameraWaiting();
-    this.element.classList.toggle('is-rea-waiting', waiting);
+    this.syncGroupCamClasses();
+  }
+
+  /**
+   * Marca o tile que está mostrando a câmera virtual de um videochat de grupo,
+   * em qualquer dispositivo. No operador o flag local isVirtualCameraGroup
+   * confirma; nos leads, que recebem o mesmo stream do SFU, usamos a PROPORÇÃO
+   * 9:16 vertical (o canvas é 720x1280, e o SFU preserva a proporção mesmo se
+   * rebaixar a resolução no celular) OU o stream pausado — a câmera virtual
+   * pausa o vídeo durante a espera, então um vídeo pausado num videochat de
+   * grupo sem câmera ligada é a própria espera. O blur nativo de fundo (que
+   * duplicaria o vídeo em tela cheia) fica oculto nessa faixa em todos. Os
+   * dois estados são exclusivos: na espera só a tela cheia desfocada (o vídeo
+   * central some, mesmo no lead, cuja flag local não cruza o SFU); fora dela
+   * só o vídeo 9:16.
+   */
+  private syncGroupCamClasses() {
+    const operatorCam = isVirtualCameraGroup();
+    const w = this.video.videoWidth;
+    const h = this.video.videoHeight;
+    const portrait916 = this.hasFrame && h > w && Math.abs(w / h - 720 / 1280) < 0.02;
+    // no lead a espera é o próprio stream pausado: pausado = espera da câmera virtual
+    const streamPaused = this.video.paused && !this.isPaused;
+    const groupCam = operatorCam || portrait916 || (!this.isSelf && streamPaused);
+    const waiting = groupCam && (operatorCam ? isVirtualCameraWaiting() : streamPaused);
+    const tile = this.element;
+    if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
+      tile.classList.contains('is-rea-waiting') !== waiting) {
+      tile.classList.toggle('is-rea-group-cam', groupCam);
+      tile.classList.toggle('is-rea-waiting', waiting);
+    }
+  }
+
+  /**
+   * O canvas da câmera virtual troca espera → vídeo no próprio draw() (rAF),
+   * independente de eventos do elemento de vídeo. Um loop aqui mantém o par de
+   * classes sincronizado com o estado global, para a espera sumir mesmo que o
+   * evento `playing` não dispare na transição.
+   */
+  private groupCamFrame: number | null = null;
+  private trackGroupCamState() {
+    const step = () => {
+      if(!this.middlewareHelper.get()()) {
+        return;
+      }
+      this.syncGroupCamClasses();
+      this.groupCamFrame = requestAnimationFrame(step);
+    };
+    this.groupCamFrame = requestAnimationFrame(step);
   }
 
   // The tile's accessible name: whose video it is, and what a click on it does.
@@ -382,6 +426,10 @@ export default class GroupCallVideoTile {
   }
 
   public destroy() {
+    if(this.groupCamFrame !== null) {
+      cancelAnimationFrame(this.groupCamFrame);
+      this.groupCamFrame = null;
+    }
     this.middlewareHelper.destroy();
     this.mutedIcon.destroy();
     this.element.remove();
