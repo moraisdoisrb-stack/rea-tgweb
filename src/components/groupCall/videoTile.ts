@@ -240,16 +240,23 @@ export default class GroupCallVideoTile {
    * em qualquer dispositivo. No operador o flag local isVirtualCameraGroup
    * confirma; nos leads, que recebem o mesmo stream do SFU, usamos a PROPORÇÃO
    * 9:16 vertical (o canvas é 720x1280, e o SFU preserva a proporção mesmo se
-   * rebaixar a resolução no celular). O blur nativo de fundo (que duplicaria o
-   * vídeo em tela cheia) fica oculto nessa faixa em todos. Os dois estados são
-   * exclusivos: na espera só a tela cheia desfocada; fora dela só o vídeo 9:16.
+   * rebaixar a resolução no celular) OU o stream pausado — a câmera virtual
+   * pausa o vídeo durante a espera, então um vídeo pausado num videochat de
+   * grupo sem câmera ligada é a própria espera. O blur nativo de fundo (que
+   * duplicaria o vídeo em tela cheia) fica oculto nessa faixa em todos. Os
+   * dois estados são exclusivos: na espera só a tela cheia desfocada (o vídeo
+   * central some, mesmo no lead, cuja flag local não cruza o SFU); fora dela
+   * só o vídeo 9:16.
    */
   private syncGroupCamClasses() {
+    const operatorCam = isVirtualCameraGroup();
     const w = this.video.videoWidth;
     const h = this.video.videoHeight;
     const portrait916 = this.hasFrame && h > w && Math.abs(w / h - 720 / 1280) < 0.02;
-    const groupCam = isVirtualCameraGroup() || portrait916;
-    const waiting = groupCam && isVirtualCameraWaiting();
+    // no lead a espera é o próprio stream pausado: pausado = espera da câmera virtual
+    const streamPaused = this.video.paused && !this.isPaused;
+    const groupCam = operatorCam || portrait916 || (!this.isSelf && streamPaused);
+    const waiting = groupCam && (operatorCam ? isVirtualCameraWaiting() : streamPaused);
     const tile = this.element;
     if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
       tile.classList.contains('is-rea-waiting') !== waiting) {
