@@ -236,18 +236,20 @@ export default class GroupCallVideoTile {
   }
 
   /**
-   * Marca o tile que está mostrando a câmera virtual de um videochat de grupo.
-   * A faixa da câmera virtual é sempre um canvas 720x1280 (vertical), então a
-   * assinatura vale no tile do operador e no dos leads que a recebem. Os dois
-   * estados são exclusivos: na espera só a tela cheia desfocada (blur nativo,
-   * que cobre o tile todo); fora dela só o vídeo 9:16, e o blur de fundo que
-   * duplicaria o mesmo frame some. Tiles de outras câmeras não mudam nada.
+   * Marca o tile que está mostrando a câmera virtual de um videochat de grupo,
+   * em qualquer dispositivo. A faixa da câmera virtual é sempre um canvas
+   * 720x1280 (vertical), então a assinatura vale no tile do operador (flag
+   * local isVirtualCameraGroup) E no dos leads, que recebem o mesmo stream
+   * 720x1280 do SFU. Os dois estados são exclusivos: na espera só a tela cheia
+   * desfocada (blur nativo, que cobre o tile todo); fora dela só o vídeo 9:16,
+   * e o blur de fundo que duplicaria o mesmo frame some. Tiles de outras
+   * câmeras não mudam nada.
    */
   private syncGroupCamClasses() {
-    const groupCam = isVirtualCameraGroup() &&
-      this.hasFrame &&
+    const signature = this.hasFrame &&
       this.video.videoWidth === 720 &&
       this.video.videoHeight === 1280;
+    const groupCam = isVirtualCameraGroup() || signature;
     const waiting = groupCam && isVirtualCameraWaiting();
     const tile = this.element;
     if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
