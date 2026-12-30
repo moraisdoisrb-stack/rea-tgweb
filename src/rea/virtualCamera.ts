@@ -196,10 +196,19 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   if (!width || !height) {
     throw new Error('O vídeo salvo não tem imagem para usar na chamada.');
   }
-  const scale = Math.min(1, 1280 / Math.max(width, height));
   const canvas = document.createElement('canvas');
-  canvas.width = even(width * scale);
-  canvas.height = even(height * scale);
+  if (fillWaiting) {
+    // Grupo: o canvas é 16:9 de ponta a ponta. Na espera, o frame desfocado
+    // cobre o canvas inteiro; ao entrar, o vídeo volta ao tamanho real com o
+    // fundo preto ao redor — sem a camada nativa de fundo desfocado duplicar
+    // o vídeo atrás (vale para o operador e para os leads).
+    canvas.width = even(1280);
+    canvas.height = even(720);
+  } else {
+    const scale = Math.min(1, 1280 / Math.max(width, height));
+    canvas.width = even(width * scale);
+    canvas.height = even(height * scale);
+  }
   const context = canvas.getContext('2d');
   if (!context) {
     element.pause();
@@ -274,21 +283,34 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
     if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
       const waitingNow = now < s.waitingUntil;
-      context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
-      if (waitingNow && s.fillWaiting) {
-        // Grupo: a espera desfocada cobre o canvas inteiro (cover, sem letterbox),
-        // ocupando a tela toda do lead. Acaba na hora em que o vídeo inicia, que
-        // volta ao tamanho real (contain) no frame.
-        const vw = element.videoWidth;
-        const vh = element.videoHeight;
-        const scale = Math.max(canvas.width / vw, canvas.height / vh);
-        const dw = vw * scale;
-        const dh = vh * scale;
-        context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+      const vw = element.videoWidth;
+      const vh = element.videoHeight;
+      if (s.fillWaiting) {
+        // Grupo: preto por baixo em todo frame, para nenhuma camada de fundo
+        // nativa (que duplica o vídeo desfocado) aparecer pelas bordas.
+        context.filter = 'none';
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        if (waitingNow && s.blurEnabled) {
+          // Espera: o frame desfocado cobre o canvas inteiro (cover, tela cheia).
+          const scale = Math.max(canvas.width / vw, canvas.height / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          context.filter = `blur(${blurPx}px)`;
+          context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        } else {
+          // Vídeo real: tamanho natural (contain) com o fundo preto ao redor.
+          const scale = Math.min(canvas.width / vw, canvas.height / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        }
+        context.filter = 'none';
       } else {
+        context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
         context.drawImage(element, 0, 0, canvas.width, canvas.height);
+        context.filter = 'none';
       }
-      context.filter = 'none';
     }
 
     s.rafId = window.requestAnimationFrame(draw);
