@@ -172,8 +172,8 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   // No videochat em grupo a censura é mais forte (tela toda + blur maior).
   const fillWaiting = Boolean(options.fillWaiting);
   const blurIntensity = Math.min(
-    fillWaiting ? 200 : 30,
-    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 150 : 15))),
+    fillWaiting ? 300 : 30,
+    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 250 : 15))),
   );
 
   const element = document.createElement('video');
@@ -210,12 +210,12 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   }
   const canvas = document.createElement('canvas');
   if (fillWaiting) {
-    // Grupo: o canvas é 16:9 de ponta a ponta. Na espera, o frame desfocado
-    // cobre o canvas inteiro; ao entrar, o vídeo volta ao tamanho real com o
-    // fundo preto ao redor — sem a camada nativa de fundo desfocado duplicar
-    // o vídeo atrás (vale para o operador e para os leads).
-    canvas.width = even(1280);
-    canvas.height = even(720);
+    // Grupo: o canvas é 9:16 na vertical (720x1280), o mesmo formato do vídeo
+    // de celular. Na espera, o frame desfocado cobre o canvas inteiro; ao
+    // entrar, o vídeo volta ao tamanho do próprio vídeo (contain), sem tela
+    // cheia — sem a camada nativa de fundo desfocado duplicar o vídeo atrás.
+    canvas.width = even(720);
+    canvas.height = even(1280);
   } else {
     const scale = Math.min(1, 1280 / Math.max(width, height));
     canvas.width = even(width * scale);
