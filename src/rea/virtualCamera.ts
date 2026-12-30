@@ -112,6 +112,17 @@ export function isVirtualCameraWaiting(): boolean {
   return !!s && s.fillWaiting && !s.ended && s.waitingUntil > 0 && performance.now() < s.waitingUntil;
 }
 
+/**
+ * True enquanto houver um videochat de grupo rodando com câmera virtual
+ * (`fillWaiting`), na espera ou já no vídeo real. Marca o tile do operador
+ * para que os dois estados sejam exclusivos — na espera só a tela cheia
+ * desfocada; fora dela só o vídeo, sem o blur de fundo duplicado.
+ */
+export function isVirtualCameraGroup(): boolean {
+  const s = session;
+  return !!s && s.fillWaiting && !s.ended;
+}
+
 export function getVirtualCameraStatus(): VirtualCameraStatus | null {
   const s = session;
   if (!s) return null;

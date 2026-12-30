@@ -18,7 +18,7 @@ import {getGroupCallParticipantMutedState} from '.';
 import GroupCallParticipantMutedIcon from '@components/groupCall/participantMutedIcon';
 import GroupCallParticipantStatusElement from '@components/groupCall/participantStatus';
 import {GROUP_CALL_DEFAULT_TILE_SIZE, GroupCallTileRect, GroupCallTileSize, getVideoBox} from '@components/groupCall/videoLayout';
-import {isVirtualCameraWaiting} from '../../rea/virtualCamera';
+import {isVirtualCameraGroup, isVirtualCameraWaiting} from '../../rea/virtualCamera';
 
 export type GroupCallVideoTileType = 'video' | 'presentation';
 export type GroupCallVideoTileGeometry = {rect: GroupCallTileRect, video: GroupCallTileSize};
@@ -231,12 +231,13 @@ export default class GroupCallVideoTile {
     const track = (this.video.srcObject as MediaStream)?.getVideoTracks?.()[0];
     const showsVideo = this.hasFrame && !this.isPaused && !track?.muted;
     this.element.classList.toggle('has-video', showsVideo);
-    // Durante a espera do videochat em grupo com câmera virtual, o canvas já
-    // desenha o frame desfocado cobrindo a tela toda (tela parada). O blur
-    // nativo de baixa resolução atrás do tile vira uma segunda tela sobreposta,
-    // então ele é escondido nesse período. Fora da espera nada muda.
-    const waiting = this.isSelf && isVirtualCameraWaiting();
-    this.element.classList.toggle('is-rea-waiting', waiting);
+    // Tile do operador num videochat de grupo com câmera virtual: marca o par
+    // de estados exclusivos. Na espera só a tela cheia desfocada fica visível
+    // (o vídeo 9:16 central some); fora dela só o vídeo, e o blur de fundo que
+    // duplicaria o mesmo frame some. Em tiles remotos nada muda.
+    const groupCam = this.isSelf && isVirtualCameraGroup();
+    this.element.classList.toggle('is-rea-group-cam', groupCam);
+    this.element.classList.toggle('is-rea-waiting', groupCam && isVirtualCameraWaiting());
   }
 
   // The tile's accessible name: whose video it is, and what a click on it does.
