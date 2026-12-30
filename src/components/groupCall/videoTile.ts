@@ -151,6 +151,7 @@ export default class GroupCallVideoTile {
     this.watchFrames();
     this.updateParticipant(participant);
     this.updateAriaLabel();
+    this.trackGroupCamState();
   }
 
   /** The video's own size once it has one; until then the grid lays the tile out as 16:9. */
@@ -231,13 +232,47 @@ export default class GroupCallVideoTile {
     const track = (this.video.srcObject as MediaStream)?.getVideoTracks?.()[0];
     const showsVideo = this.hasFrame && !this.isPaused && !track?.muted;
     this.element.classList.toggle('has-video', showsVideo);
-    // Tile do operador num videochat de grupo com câmera virtual: marca o par
-    // de estados exclusivos. Na espera só a tela cheia desfocada fica visível
-    // (o vídeo 9:16 central some); fora dela só o vídeo, e o blur de fundo que
-    // duplicaria o mesmo frame some. Em tiles remotos nada muda.
-    const groupCam = this.isSelf && isVirtualCameraGroup();
-    this.element.classList.toggle('is-rea-group-cam', groupCam);
-    this.element.classList.toggle('is-rea-waiting', groupCam && isVirtualCameraWaiting());
+    this.syncGroupCamClasses();
+  }
+
+  /**
+   * Marca o tile que está mostrando a câmera virtual de um videochat de grupo.
+   * A faixa da câmera virtual é sempre um canvas 720x1280 (vertical), então a
+   * assinatura vale no tile do operador e no dos leads que a recebem. Os dois
+   * estados são exclusivos: na espera só a tela cheia desfocada (blur nativo,
+   * que cobre o tile todo); fora dela só o vídeo 9:16, e o blur de fundo que
+   * duplicaria o mesmo frame some. Tiles de outras câmeras não mudam nada.
+   */
+  private syncGroupCamClasses() {
+    const groupCam = isVirtualCameraGroup() &&
+      this.hasFrame &&
+      this.video.videoWidth === 720 &&
+      this.video.videoHeight === 1280;
+    const waiting = groupCam && isVirtualCameraWaiting();
+    const tile = this.element;
+    if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
+      tile.classList.contains('is-rea-waiting') !== waiting) {
+      tile.classList.toggle('is-rea-group-cam', groupCam);
+      tile.classList.toggle('is-rea-waiting', waiting);
+    }
+  }
+
+  /**
+   * O canvas da câmera virtual troca espera → vídeo no próprio draw() (rAF),
+   * independente de eventos do elemento de vídeo. Um loop aqui mantém o par de
+   * classes sincronizado com o estado global, para a espera sumir mesmo que o
+   * evento `playing` não dispare na transição.
+   */
+  private groupCamFrame: number | null = null;
+  private trackGroupCamState() {
+    const step = () => {
+      if(!this.middlewareHelper.get()()) {
+        return;
+      }
+      this.syncGroupCamClasses();
+      this.groupCamFrame = requestAnimationFrame(step);
+    };
+    this.groupCamFrame = requestAnimationFrame(step);
   }
 
   // The tile's accessible name: whose video it is, and what a click on it does.
@@ -383,6 +418,10 @@ export default class GroupCallVideoTile {
   }
 
   public destroy() {
+    if(this.groupCamFrame !== null) {
+      cancelAnimationFrame(this.groupCamFrame);
+      this.groupCamFrame = null;
+    }
     this.middlewareHelper.destroy();
     this.mutedIcon.destroy();
     this.element.remove();
