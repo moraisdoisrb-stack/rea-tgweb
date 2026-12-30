@@ -172,8 +172,8 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   // No videochat em grupo a censura é mais forte (tela toda + blur maior).
   const fillWaiting = Boolean(options.fillWaiting);
   const blurIntensity = Math.min(
-    fillWaiting ? 60 : 30,
-    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 30 : 15))),
+    fillWaiting ? 90 : 30,
+    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 50 : 15))),
   );
 
   const element = document.createElement('video');
@@ -298,25 +298,14 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
       const vw = element.videoWidth;
       const vh = element.videoHeight;
       if (s.fillWaiting) {
-        // Grupo: preto por baixo em todo frame, para nenhuma camada de fundo
-        // nativa (que duplica o vídeo desfocado) aparecer pelas bordas.
-        context.filter = 'none';
-        context.fillStyle = '#000';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        if (waitingNow && s.blurEnabled) {
-          // Espera: o frame desfocado cobre o canvas inteiro (cover, tela cheia).
-          const scale = Math.max(canvas.width / vw, canvas.height / vh);
-          const dw = vw * scale;
-          const dh = vh * scale;
-          context.filter = `blur(${blurPx}px)`;
-          context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-        } else {
-          // Vídeo real: tamanho natural (contain) com o fundo preto ao redor.
-          const scale = Math.min(canvas.width / vw, canvas.height / vh);
-          const dw = vw * scale;
-          const dh = vh * scale;
-          context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-        }
+        // Grupo: o frame cobre o canvas inteiro (cover, tela cheia) sempre —
+        // desfocado durante a espera, vídeo real e limpo depois. Sem fundo
+        // preto nem letterbox: só o vídeo, sem nenhuma camada por cima/atrás.
+        const scale = Math.max(canvas.width / vw, canvas.height / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
+        context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
         context.filter = 'none';
       } else {
         context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';

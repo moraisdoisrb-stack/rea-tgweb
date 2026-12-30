@@ -1609,11 +1609,17 @@ export function setPeer(peerId: string | null, info?: ReaPeerInfo, isUser?: bool
   state.agentPanel = null;
   state.agentDraft = null;
   state.agentLoading = false;
-  stopVirtualCamera();
-  virtualCallSeen = false;
-  liveProgressSnapshot = null;
-  state.callVirtualConfigId = '';
-  state.callVirtualName = null;
+  // Troca de chat NÃO derruba a chamada em andamento: a câmera virtual (vídeo
+  // salvo) segue transmitindo ao Telegram mesmo com o painel olhando outro
+  // peer. Só é desligada de verdade quando a chamada já fechou (vídeo terminou
+  // ou encerrada), senão o vídeo congelaria no lead ao navegar.
+  if (!activeCallExists()) {
+    stopVirtualCamera();
+    virtualCallSeen = false;
+    liveProgressSnapshot = null;
+    state.callVirtualConfigId = '';
+    state.callVirtualName = null;
+  }
   state.callBusy = false;
   if (state.open) void refresh();
   else render();
