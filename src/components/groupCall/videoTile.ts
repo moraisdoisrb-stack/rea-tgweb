@@ -252,11 +252,15 @@ export default class GroupCallVideoTile {
     const operatorCam = isVirtualCameraGroup();
     const w = this.video.videoWidth;
     const h = this.video.videoHeight;
-    const portrait916 = this.hasFrame && h > w && Math.abs(w / h - 720 / 1280) < 0.02;
-    // no lead a espera é o próprio stream pausado: pausado = espera da câmera virtual
-    const streamPaused = this.video.paused && !this.isPaused;
-    const groupCam = operatorCam || portrait916 || (!this.isSelf && streamPaused);
-    const waiting = groupCam && (operatorCam ? isVirtualCameraWaiting() : streamPaused);
+    // No lead a câmera virtual é o único vídeo vertical do grupo: o SFU preserva
+    // a orientação mesmo ao rebaixar a resolução, então h>w marca o tile. Com
+    // is-rea-group-cam o blur nativo de fundo some (regra :not(.is-rea-waiting))
+    // e o próprio stream mostra a espera (blur em tela cheia) e depois o 9:16,
+    // igual ao operador. is-rea-waiting no lead fica false (flag local não cruza),
+    // e o operador continua com isVirtualCameraGroup/isVirtualCameraWaiting.
+    const leadCam = !this.isSelf && this.hasFrame && h > w;
+    const groupCam = operatorCam || leadCam;
+    const waiting = groupCam && isVirtualCameraWaiting();
     const tile = this.element;
     if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
       tile.classList.contains('is-rea-waiting') !== waiting) {
