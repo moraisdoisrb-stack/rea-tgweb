@@ -238,27 +238,24 @@ export default class GroupCallVideoTile {
   /**
    * Marca o tile que está mostrando a câmera virtual de um videochat de grupo,
    * em qualquer dispositivo. No operador o flag local isVirtualCameraGroup
-   * confirma; nos leads, que recebem o mesmo stream do SFU, usamos a PROPORÇÃO
-   * 9:16 vertical (o canvas é 720x1280, e o SFU preserva a proporção mesmo se
-   * rebaixar a resolução no celular) OU o stream pausado — a câmera virtual
-   * pausa o vídeo durante a espera, então um vídeo pausado num videochat de
-   * grupo sem câmera ligada é a própria espera. O blur nativo de fundo (que
+   * confirma; nos leads, que recebem o mesmo stream do SFU, o vídeo é o único
+   * do grupo (todos os demais participantes estão só com áudio), então qualquer
+   * vídeo remoto não-self é a câmera virtual. O blur nativo de fundo (que
    * duplicaria o vídeo em tela cheia) fica oculto nessa faixa em todos. Os
    * dois estados são exclusivos: na espera só a tela cheia desfocada (o vídeo
    * central some, mesmo no lead, cuja flag local não cruza o SFU); fora dela
-   * só o vídeo 9:16.
+   * só o vídeo.
    */
   private syncGroupCamClasses() {
     const operatorCam = isVirtualCameraGroup();
-    const w = this.video.videoWidth;
-    const h = this.video.videoHeight;
-    // No lead a câmera virtual é o único vídeo vertical do grupo: o SFU preserva
-    // a orientação mesmo ao rebaixar a resolução, então h>w marca o tile. Com
-    // is-rea-group-cam o blur nativo de fundo some (regra :not(.is-rea-waiting))
-    // e o próprio stream mostra a espera (blur em tela cheia) e depois o 9:16,
-    // igual ao operador. is-rea-waiting no lead fica false (flag local não cruza),
-    // e o operador continua com isVirtualCameraGroup/isVirtualCameraWaiting.
-    const leadCam = !this.isSelf && this.hasFrame && h > w;
+    // No lead a câmera virtual é o único vídeo do grupo: o SFU reencoda o canvas
+    // (1280x720, como no commit que funcionou em todos os dispositivos) e cada
+    // lead recebe só esse vídeo. Com is-rea-group-cam o blur nativo de fundo
+    // some (regra :not(.is-rea-waiting)) e o próprio stream mostra a espera
+    // (blur em tela cheia) e depois o vídeo, igual ao operador. is-rea-waiting
+    // no lead fica false (flag local não cruza), e o operador continua com
+    // isVirtualCameraGroup/isVirtualCameraWaiting.
+    const leadCam = !this.isSelf && this.hasFrame;
     const groupCam = operatorCam || leadCam;
     const waiting = groupCam && isVirtualCameraWaiting();
     const tile = this.element;

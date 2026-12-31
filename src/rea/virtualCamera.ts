@@ -221,12 +221,14 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   }
   const canvas = document.createElement('canvas');
   if (fillWaiting) {
-    // Grupo: o canvas é 9:16 na vertical (720x1280), o mesmo formato do vídeo
-    // de celular. Na espera, o frame desfocado cobre o canvas inteiro; ao
-    // entrar, o vídeo volta ao tamanho do próprio vídeo (contain), sem tela
-    // cheia — sem a camada nativa de fundo desfocado duplicar o vídeo atrás.
-    canvas.width = even(720);
-    canvas.height = even(1280);
+    // Grupo: o canvas é 16:9 (1280x720). O vídeo horizontal não ativa o
+    // layout de "tela central + fundo desfocado" no player nativo do app
+    // (que duplica o vídeo quando ele é vertical), então a espera e o vídeo
+    // chegam ao lead sem a segunda tela — igual ao operador. Na espera o
+    // frame desfocado cobre o canvas inteiro; ao entrar, o vídeo volta ao
+    // tamanho real (contain), sem a camada nativa de fundo duplicada atrás.
+    canvas.width = even(1280);
+    canvas.height = even(720);
   } else {
     const scale = Math.min(1, 1280 / Math.max(width, height));
     canvas.width = even(width * scale);
