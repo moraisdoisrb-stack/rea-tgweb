@@ -247,8 +247,11 @@ export default class GroupCallVideoTile {
 
   private updateClasses() {
     const track = (this.video.srcObject as MediaStream)?.getVideoTracks?.()[0];
-    const showsVideo = this.hasFrame && !this.isPaused && !track?.muted;
-    this.element.classList.toggle('has-video', showsVideo);
+    // Durante a espera, o vídeo mostra o canvas blurry - mas queremos que
+    // o vídeo esteja invisível e o blur (via filter ou fundo) seja visível.
+    // O stream da espera é 9:16; com cover aparece 16:9.
+    const showingRealVideo = this.hasFrame && !this.isPaused && !track?.muted && !this.element.classList.contains('is-rea-waiting');
+    this.element.classList.toggle('has-video', showingRealVideo);
     this.syncGroupCamClasses();
   }
 
