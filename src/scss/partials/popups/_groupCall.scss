@@ -266,7 +266,8 @@
     container-type: size;
 
     &-placeholder,
-    &-blur {
+    &-blur,
+    &-waiting-blur {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -277,6 +278,19 @@
       display: flex;
       align-items: center;
       justify-content: center;
+    }
+
+    &-waiting-blur {
+      opacity: 0;
+      pointer-events: none;
+      z-index: -1;
+      background: linear-gradient(135deg, #0f0f1a 0%, #1a1a2e 50%, #0f3460 100%);
+      backdrop-filter: blur(32px);
+      -webkit-backdrop-filter: blur(32px);
+
+      @include animation-level(1) {
+        transition: opacity .2s ease-in-out;
+      }
     }
 
     &-avatar {
@@ -322,46 +336,19 @@
     }
 
     &-blur,
-    &-video {
+    &-video,
+    &-placeholder {
       opacity: 0;
     }
 
     &.has-video {
-      .group-call-video-tile-blur,
-      .group-call-video-tile-video {
+      &-blur,
+      &-video {
         opacity: 1;
       }
 
-      .group-call-video-tile-placeholder {
+      &-placeholder {
         opacity: 0;
-      }
-    }
-
-    // Videochat de grupo com câmera virtual: o próprio stream já carrega a
-    // espera (frame desfocado 9:16 cobrindo o canvas) e depois o vídeo 9:16, então
-    // o blur nativo de fundo (que duplicaria o vídeo atrás, e que no operador
-    // deixa de pintar porque o vídeo preenche o tile) fica oculto sempre, na
-    // espera e no vídeo. O vídeo central mostra o stream. Tiles remotos e a
-    // chamada 1x1 (sem is-rea-group-cam) não mudam nada.
-    &.is-rea-group-cam {
-      .group-call-video-tile-blur {
-        opacity: 0;
-      }
-    }
-
-    // Durante a espera: apenas a tela 16:9 com blur aparece (sem a segunda tela 9:16).
-    // O vídeo do tile mostra o canvas 9:16 blurry, mas com object-fit: cover
-    // aparece como 16:9 no centro. Ao clicar, o vídeo expande para 9:16 inteiro.
-    // Depois da espera, o vídeo real aparece normalmente.
-    &.is-rea-group-cam.is-rea-waiting {
-      .group-call-video-tile-video {
-        width: min(100cqw, 177.7778cqh) !important;
-        height: min(56.25cqw, 100cqh) !important;
-      }
-
-      &.is-rea-expanded .group-call-video-tile-video {
-        width: min(56.25cqh, 100cqw) !important;
-        height: min(177.7778cqw, 100cqh) !important;
       }
     }
 
@@ -370,6 +357,15 @@
       &-blur,
       &-video {
         transition: opacity .2s ease-in-out;
+      }
+    }
+
+    // Durante a espera do videochat de grupo (câmera virtual), o tile pode ser expandido
+    // clicando nele — o vídeo de espera (9:16) ocupa mais espaço na tela do lead.
+    &.is-rea-expanded {
+      &-video {
+        width: min(56.25cqh, 100cqw) !important;
+        height: min(177.7778cqw, 100cqh) !important;
       }
     }
 
