@@ -264,22 +264,20 @@ export default class GroupCallVideoTile {
    * só o vídeo.
    */
   private syncGroupCamClasses() {
+    // A câmera virtual do grupo (canvas 9:16 via captureStream) está ativa?
     const operatorCam = isVirtualCameraGroup();
-    // No lead a câmera virtual é o único vídeo do grupo: o SFU reencoda o canvas
-    // (1280x720) e cada lead recebe só esse vídeo. Com is-rea-group-cam o blur
-    // nativo de fundo some sempre e o próprio stream mostra a espera (blur em
-    // tela cheia) e depois o vídeo, igual ao operador. No operador
-    // is-rea-waiting liga a espera 16:9 que expande para 9:16 no clique; no
-    // lead ele fica false (flag local não cruza o SFU).
+    // O lead recebe o stream clone do SFU: tem vídeo e é não-self
     const leadCam = !this.isSelf && this.hasFrame;
-    const groupCam = operatorCam || leadCam;
-    const waiting = groupCam && isVirtualCameraWaiting();
+    // Qualquer tile que receba o stream do SFU (operator via virtualCamera ou lead via clone)
+    const hasGroupCam = operatorCam || leadCam;
+    // O estado de espera é global (compartilhado entre todos os dispositivos)
+    const inWaiting = isVirtualCameraWaiting();
     const tile = this.element;
-    if(tile.classList.contains('is-rea-group-cam') !== groupCam ||
-      tile.classList.contains('is-rea-waiting') !== waiting) {
-      tile.classList.toggle('is-rea-group-cam', groupCam);
-      tile.classList.toggle('is-rea-waiting', waiting);
-      if(!waiting) {
+    if(tile.classList.contains('is-rea-group-cam') !== hasGroupCam ||
+      tile.classList.contains('is-rea-waiting') !== inWaiting) {
+      tile.classList.toggle('is-rea-group-cam', hasGroupCam);
+      tile.classList.toggle('is-rea-waiting', inWaiting);
+      if(!inWaiting) {
         tile.classList.remove('is-rea-expanded');
       }
     }
