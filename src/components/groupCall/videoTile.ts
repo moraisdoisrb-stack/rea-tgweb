@@ -89,6 +89,23 @@ export default class GroupCallVideoTile {
     // what the participant menu opens for
     element.dataset.peerId = '' + this.peerId;
 
+    // No PC, a espera desfocada do videochat de grupo começa em 16:9 e um
+    // clique no centro expande para 9:16 — o mesmo expandir do vídeo no player
+    // nativo do celular. O clique é só da espera: fora dela continua fixando
+    // ou desafixando o tile, como antes.
+    const onWaitClick = (e: Event) => {
+      if(!element.classList.contains('is-rea-waiting')) {
+        return;
+      }
+
+      e.stopPropagation();
+      if(e.type === 'click') {
+        element.classList.toggle('is-rea-expanded');
+      }
+    };
+    element.addEventListener('mousedown', onWaitClick);
+    element.addEventListener('click', onWaitClick);
+
     const placeholder = document.createElement('div');
     placeholder.classList.add(className + '-placeholder');
     const avatar = avatarNew({
@@ -249,12 +266,11 @@ export default class GroupCallVideoTile {
   private syncGroupCamClasses() {
     const operatorCam = isVirtualCameraGroup();
     // No lead a câmera virtual é o único vídeo do grupo: o SFU reencoda o canvas
-    // (1280x720, como no commit que funcionou em todos os dispositivos) e cada
-    // lead recebe só esse vídeo. Com is-rea-group-cam o blur nativo de fundo
-    // some (regra :not(.is-rea-waiting)) e o próprio stream mostra a espera
-    // (blur em tela cheia) e depois o vídeo, igual ao operador. is-rea-waiting
-    // no lead fica false (flag local não cruza), e o operador continua com
-    // isVirtualCameraGroup/isVirtualCameraWaiting.
+    // (1280x720) e cada lead recebe só esse vídeo. Com is-rea-group-cam o blur
+    // nativo de fundo some sempre e o próprio stream mostra a espera (blur em
+    // tela cheia) e depois o vídeo, igual ao operador. No operador
+    // is-rea-waiting liga a espera 16:9 que expande para 9:16 no clique; no
+    // lead ele fica false (flag local não cruza o SFU).
     const leadCam = !this.isSelf && this.hasFrame;
     const groupCam = operatorCam || leadCam;
     const waiting = groupCam && isVirtualCameraWaiting();
@@ -263,6 +279,9 @@ export default class GroupCallVideoTile {
       tile.classList.contains('is-rea-waiting') !== waiting) {
       tile.classList.toggle('is-rea-group-cam', groupCam);
       tile.classList.toggle('is-rea-waiting', waiting);
+      if(!waiting) {
+        tile.classList.remove('is-rea-expanded');
+      }
     }
   }
 

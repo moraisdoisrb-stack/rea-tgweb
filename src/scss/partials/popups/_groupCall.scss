@@ -349,6 +349,24 @@
       }
     }
 
+    // No PC, a espera do videochat de grupo começa num quadro 16:9 (o stream
+    // 9:16 cortado em cover no centro, com o desfoque máximo) e um clique no
+    // centro expande para o 9:16 inteiro, revelando as partes escondidas — o
+    // mesmo expandir do vídeo no player nativo do celular. Os tamanhos são
+    // contidos no tile (container queries): vale no painel estreito e no palco
+    // largo. Fora da espera o vídeo real volta ao tamanho calculado pelo grid.
+    &.is-rea-group-cam.is-rea-waiting {
+      .group-call-video-tile-video {
+        width: min(100cqw, 177.7778cqh) !important;
+        height: min(56.25cqw, 100cqh) !important;
+      }
+
+      &.is-rea-expanded .group-call-video-tile-video {
+        width: min(56.25cqh, 100cqw) !important;
+        height: min(177.7778cqw, 100cqh) !important;
+      }
+    }
+
     @include animation-level(1) {
       &-placeholder,
       &-blur,
