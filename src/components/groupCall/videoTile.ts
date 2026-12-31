@@ -266,10 +266,11 @@ export default class GroupCallVideoTile {
   private syncGroupCamClasses() {
     // A câmera virtual do grupo (canvas 9:16 via captureStream) está ativa?
     const operatorCam = isVirtualCameraGroup();
-    // O lead recebe o stream clone do SFU: tem vídeo e é não-self
-    const leadCam = !this.isSelf && this.hasFrame;
+    // O lead recebe o stream clone do SFU: é não-self. Mesmo se hasFrame for false ainda,
+    // o lead deve reagir à espera porque o stream SFU já inclui o frame de espera.
+    const leadHasGroupCam = !this.isSelf;
     // Qualquer tile que receba o stream do SFU (operator via virtualCamera ou lead via clone)
-    const hasGroupCam = operatorCam || leadCam;
+    const hasGroupCam = operatorCam || leadHasGroupCam;
     // O estado de espera é global (compartilhado entre todos os dispositivos)
     const inWaiting = isVirtualCameraWaiting();
     const tile = this.element;
