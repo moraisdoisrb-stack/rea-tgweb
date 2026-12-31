@@ -337,26 +337,14 @@
       }
     }
 
-    // Videochat de grupo com câmera virtual: no tile do operador os dois
-    // estados são exclusivos, e esta regra vem DEPOIS de has-video para vencer
-    // por ordem de origem. O par is-rea-group-cam + is-rea-waiting garante que
-    // tiles remotos e a chamada 1x1 (sem is-rea-group-cam) não mudam nada.
-    //   ESPERA (is-rea-waiting): só a tela cheia desfocada (o blur nativo cobre
-    //     o tile); o vídeo 9:16 central fica oculto.
-    //   VÍDEO (sem is-rea-waiting): só o vídeo 9:16; o blur de fundo (que
-    //     duplicaria o mesmo vídeo atrás) fica oculto, sem camada extra.
+    // Videochat de grupo com câmera virtual: o próprio stream já carrega a
+    // espera (16:9 desfocada cobrindo a tela) e depois o vídeo 9:16, então o
+    // blur nativo de fundo (que duplicaria o vídeo atrás, e que no operador
+    // deixa de pintar porque o vídeo 16:9 preenche o tile) fica oculto sempre,
+    // na espera e no vídeo. O vídeo central mostra o stream. Tiles remotos e a
+    // chamada 1x1 (sem is-rea-group-cam) não mudam nada.
     &.is-rea-group-cam {
-      &.is-rea-waiting {
-        .group-call-video-tile-blur {
-          opacity: 1;
-        }
-
-        .group-call-video-tile-video {
-          opacity: 0;
-        }
-      }
-
-      &:not(.is-rea-waiting) .group-call-video-tile-blur {
+      .group-call-video-tile-blur {
         opacity: 0;
       }
     }

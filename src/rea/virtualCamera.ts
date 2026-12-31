@@ -63,13 +63,6 @@ type CameraSession = {
   waitingMessage: string | null;
   /** No videochat em grupo, a espera borrada cobre a tela toda (sem letterbox). */
   fillWaiting: boolean;
-  /**
-   * Fase do vídeo da câmera virtual do grupo: na ESPERA o canvas é 16:9
-   * (1280x720), o mesmo formato do PC — o player nativo do app não ativa o
-   * layout de tela central + fundo desfocado com um vídeo horizontal. Quando a
-   * espera acaba, o canvas vira 9:16 (720x1280) para o vídeo real em pé.
-   */
-  stage: 'waiting' | 'video';
   startedAt: number;
   ended: boolean;
   rafId: number;
@@ -190,8 +183,8 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   // No videochat em grupo a censura é mais forte (tela toda + blur maior).
   const fillWaiting = Boolean(options.fillWaiting);
   const blurIntensity = Math.min(
-    fillWaiting ? 300 : 30,
-    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 250 : 15))),
+    fillWaiting ? 400 : 30,
+    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 360 : 15))),
   );
 
   const element = document.createElement('video');
@@ -228,14 +221,12 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   }
   const canvas = document.createElement('canvas');
   if (fillWaiting) {
-    // Grupo: o canvas começa 16:9 (1280x720) na ESPERA — um vídeo horizontal
-    // não ativa o layout de "tela central + fundo desfocado" do player nativo
-    // do app (que duplica quando o vídeo é vertical), então a espera chega ao
-    // lead sem a segunda tela. O frame desfocado cobre o canvas inteiro. Quando
-    // a espera acaba, o draw() vira o canvas para 9:16 (720x1280) e mostra o
-    // vídeo real em pé.
-    canvas.width = even(1280);
-    canvas.height = even(720);
+    // Grupo: o canvas é 9:16 vertical (720x1280), o formato do vídeo de celular.
+    // Na espera o frame desfocado cobre o canvas inteiro (cover) e preenche a
+    // tela retrato do lead; ao entrar, o vídeo 9:16 volta contido (contain),
+    // sem tela cheia — sem o blur nativo de fundo duplicado atrás.
+    canvas.width = even(720);
+    canvas.height = even(1280);
   } else {
     const scale = Math.min(1, 1280 / Math.max(width, height));
     canvas.width = even(width * scale);
@@ -291,7 +282,6 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     waitingSeconds,
     waitingMessage: config.waitingMessage ?? null,
     fillWaiting,
-    stage: fillWaiting ? 'waiting' : 'video',
     startedAt: performance.now(),
     ended: false,
     rafId: 0,
@@ -307,14 +297,6 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
     if (!s.ended && s.waitingUntil && now >= s.waitingUntil) {
       s.waitingUntil = 0;
-      // A espera acabou: o vídeo real entra em pé (9:16), então o canvas vira
-      // 9:16. Trocar width/height limpa o canvas e o captureStream reenvia no
-      // novo formato (o SFU renegocia; no app nativo pode piscar uma vez).
-      if (s.fillWaiting && s.stage === 'waiting') {
-        s.stage = 'video';
-        canvas.width = even(720);
-        canvas.height = even(1280);
-      }
       element.play().catch(() => {});
     }
 
@@ -327,10 +309,10 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
       const vw = element.videoWidth;
       const vh = element.videoHeight;
       if (s.fillWaiting) {
-        // Grupo: na ESPERA o canvas é 16:9 e o frame desfocado cobre a tela
-        // toda (cover, blur forte). Quando o vídeo real inicia, o canvas já virou
-        // 9:16 e o vídeo entra contido (contain, sem esticar e sem tela cheia),
-        // sobre o canvas limpo.
+        // Grupo: o canvas é 9:16 (720x1280). Na ESPERA o frame desfocado cobre
+        // o canvas todo (cover, blur forte) e preenche a tela retrato do lead;
+        // no VÍDEO o frame entra contido (contain, sem esticar e sem tela
+        // cheia), então não há blur nativo de fundo duplicado atrás.
         context.clearRect(0, 0, canvas.width, canvas.height);
         const scale = waitingNow
           ? Math.max(canvas.width / vw, canvas.height / vh)
