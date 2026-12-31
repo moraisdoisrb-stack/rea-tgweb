@@ -8,6 +8,7 @@ import {attachClickEvent} from '@helpers/dom/clickEvent';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import liteMode from '@helpers/liteMode';
 import I18n from '@lib/langPack';
+import {isVirtualCameraWaiting} from '@/rea/virtualCamera';
 import GroupCallVideoTile, {GROUP_CALL_MOVE_DURATION, GROUP_CALL_MOVE_EASING, GroupCallVideoTileType} from '@components/groupCall/videoTile';
 import {
   GroupCallTileRect,
@@ -135,6 +136,13 @@ export default class GroupCallVideoGrid {
       const element = findUpClassName(e.target, 'group-call-video-tile');
       const tile = element && [...this.tiles.values()].find((tile) => tile.element === element);
       if(!tile) {
+        return;
+      }
+
+      // Durante a espera do videochat de grupo (câmera virtual), o clique expande o tile
+      // de 16:9 para 9:16 — comportamento idêntico ao app Telegram nativo.
+      if(element.classList.contains('is-rea-waiting')) {
+        element.classList.toggle('is-rea-expanded');
         return;
       }
 
