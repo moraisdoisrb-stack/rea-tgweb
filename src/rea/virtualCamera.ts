@@ -183,8 +183,8 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   // No videochat em grupo a censura é mais forte (tela toda + blur maior).
   const fillWaiting = Boolean(options.fillWaiting);
   const blurIntensity = Math.min(
-    fillWaiting ? 400 : 30,
-    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 360 : 15))),
+    fillWaiting ? 700 : 30,
+    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 640 : 15))),
   );
 
   const element = document.createElement('video');

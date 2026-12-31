@@ -338,10 +338,10 @@
     }
 
     // Videochat de grupo com câmera virtual: o próprio stream já carrega a
-    // espera (16:9 desfocada cobrindo a tela) e depois o vídeo 9:16, então o
-    // blur nativo de fundo (que duplicaria o vídeo atrás, e que no operador
-    // deixa de pintar porque o vídeo 16:9 preenche o tile) fica oculto sempre,
-    // na espera e no vídeo. O vídeo central mostra o stream. Tiles remotos e a
+    // espera (frame desfocado 9:16 cobrindo o canvas) e depois o vídeo 9:16, então
+    // o blur nativo de fundo (que duplicaria o vídeo atrás, e que no operador
+    // deixa de pintar porque o vídeo preenche o tile) fica oculto sempre, na
+    // espera e no vídeo. O vídeo central mostra o stream. Tiles remotos e a
     // chamada 1x1 (sem is-rea-group-cam) não mudam nada.
     &.is-rea-group-cam {
       .group-call-video-tile-blur {
