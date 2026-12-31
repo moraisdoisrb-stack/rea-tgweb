@@ -63,6 +63,13 @@ type CameraSession = {
   waitingMessage: string | null;
   /** No videochat em grupo, a espera borrada cobre a tela toda (sem letterbox). */
   fillWaiting: boolean;
+  /**
+   * Fase do vídeo da câmera virtual do grupo: na ESPERA o canvas é 16:9
+   * (1280x720), o mesmo formato do PC — o player nativo do app não ativa o
+   * layout de tela central + fundo desfocado com um vídeo horizontal. Quando a
+   * espera acaba, o canvas vira 9:16 (720x1280) para o vídeo real em pé.
+   */
+  stage: 'waiting' | 'video';
   startedAt: number;
   ended: boolean;
   rafId: number;
@@ -221,12 +228,12 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   }
   const canvas = document.createElement('canvas');
   if (fillWaiting) {
-    // Grupo: o canvas é 16:9 (1280x720). O vídeo horizontal não ativa o
-    // layout de "tela central + fundo desfocado" no player nativo do app
-    // (que duplica o vídeo quando ele é vertical), então a espera e o vídeo
-    // chegam ao lead sem a segunda tela — igual ao operador. Na espera o
-    // frame desfocado cobre o canvas inteiro; ao entrar, o vídeo volta ao
-    // tamanho real (contain), sem a camada nativa de fundo duplicada atrás.
+    // Grupo: o canvas começa 16:9 (1280x720) na ESPERA — um vídeo horizontal
+    // não ativa o layout de "tela central + fundo desfocado" do player nativo
+    // do app (que duplica quando o vídeo é vertical), então a espera chega ao
+    // lead sem a segunda tela. O frame desfocado cobre o canvas inteiro. Quando
+    // a espera acaba, o draw() vira o canvas para 9:16 (720x1280) e mostra o
+    // vídeo real em pé.
     canvas.width = even(1280);
     canvas.height = even(720);
   } else {
@@ -284,6 +291,7 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     waitingSeconds,
     waitingMessage: config.waitingMessage ?? null,
     fillWaiting,
+    stage: fillWaiting ? 'waiting' : 'video',
     startedAt: performance.now(),
     ended: false,
     rafId: 0,
@@ -299,6 +307,14 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
     if (!s.ended && s.waitingUntil && now >= s.waitingUntil) {
       s.waitingUntil = 0;
+      // A espera acabou: o vídeo real entra em pé (9:16), então o canvas vira
+      // 9:16. Trocar width/height limpa o canvas e o captureStream reenvia no
+      // novo formato (o SFU renegocia; no app nativo pode piscar uma vez).
+      if (s.fillWaiting && s.stage === 'waiting') {
+        s.stage = 'video';
+        canvas.width = even(720);
+        canvas.height = even(1280);
+      }
       element.play().catch(() => {});
     }
 
@@ -307,13 +323,14 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     }
 
     if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
-      const waitingNow = now < s.waitingUntil;
+      const waitingNow = s.fillWaiting ? now < s.waitingUntil : false;
       const vw = element.videoWidth;
       const vh = element.videoHeight;
       if (s.fillWaiting) {
-        // Grupo: só a ESPERA cobre a tela toda (cover, blur forte). Quando o
-        // vídeo real inicia, volta ao tamanho real do vídeo (contain, sem
-        // esticar e sem tela cheia), sobre o canvas limpo.
+        // Grupo: na ESPERA o canvas é 16:9 e o frame desfocado cobre a tela
+        // toda (cover, blur forte). Quando o vídeo real inicia, o canvas já virou
+        // 9:16 e o vídeo entra contido (contain, sem esticar e sem tela cheia),
+        // sobre o canvas limpo.
         context.clearRect(0, 0, canvas.width, canvas.height);
         const scale = waitingNow
           ? Math.max(canvas.width / vw, canvas.height / vh)
