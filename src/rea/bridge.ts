@@ -575,6 +575,7 @@ export type ReaLiveConfig = {
   mediaSizeBytes: number;
   waitingSeconds: number;
   waitingMessage: string | null;
+  chatWaitingEnabled: boolean;
   blurEnabled: boolean;
   blurIntensity: number;
   loopEnabled: boolean;

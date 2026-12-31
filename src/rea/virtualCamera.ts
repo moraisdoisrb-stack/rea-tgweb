@@ -7,6 +7,7 @@
 export type VirtualCameraConfig = {
   waitingSeconds?: number;
   waitingMessage?: string | null;
+  chatWaitingEnabled?: boolean;
   blurEnabled?: boolean;
   blurIntensity?: number;
   loopEnabled?: boolean;
@@ -24,6 +25,12 @@ export type VirtualCameraOptions = {
    * tamanho real. Usado só no videochat em grupo.
    */
   fillWaiting?: boolean;
+  /**
+   * Chamado quando a espera com chat termina. Nesse modo a câmera fica
+   * desligada durante a espera (sem faixa de vídeo publicada); o chamador usa
+   * este callback para ligar o vídeo no videochat do grupo no momento certo.
+   */
+  onWaitingEnded?: () => void;
   /** Chamado quando o vídeo/vídeo + configuração terminam. */
   onEnded?: (reason: 'video-end' | 'max-duration') => void;
 };
@@ -61,6 +68,7 @@ type CameraSession = {
   blurIntensity: number;
   waitingSeconds: number;
   waitingMessage: string | null;
+  chatWaitingEnabled: boolean;
   /** No videochat em grupo, a espera borrada cobre a tela toda (sem letterbox). */
   fillWaiting: boolean;
   startedAt: number;
@@ -176,6 +184,10 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
   const config = options.config ?? {};
   const waitingSeconds = Math.max(0, Math.floor(config.waitingSeconds ?? 0));
+  // "Tela de espera com chat": durante a espera não publicamos faixa de vídeo —
+  // a câmera fica desligada e o lead não vê nada. O chamador liga o vídeo
+  // quando a contagem termina (onWaitingEnded).
+  const chatWaitingEnabled = Boolean(config.chatWaitingEnabled) && waitingSeconds > 0;
   const loopEnabled = Boolean(config.loopEnabled);
   const maxDurationSec = Math.max(0, Math.floor(config.maxDurationSec ?? 0));
   const autoStopEnabled = Boolean(config.autoStopEnabled) && maxDurationSec > 0;
@@ -281,6 +293,7 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     blurIntensity,
     waitingSeconds,
     waitingMessage: config.waitingMessage ?? null,
+    chatWaitingEnabled,
     fillWaiting,
     startedAt: performance.now(),
     ended: false,
@@ -296,8 +309,18 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     const now = performance.now();
 
     if (!s.ended && s.waitingUntil && now >= s.waitingUntil) {
+      const wasChatWait = s.chatWaitingEnabled;
       s.waitingUntil = 0;
       element.play().catch(() => {});
+      // Tela de espera com chat: a câmera ficou desligada o tempo todo; aqui o
+      // chamador publica o vídeo no videochat (onWaitingEnded → startVideoSharing).
+      if (wasChatWait) {
+        try {
+          s.options.onWaitingEnded?.();
+        } catch {
+          /* o chamador decide; nada para esperar aqui */
+        }
+      }
     }
 
     if (s.autoStopEnabled && (now - s.startedAt) / 1000 >= s.maxDurationSec) {

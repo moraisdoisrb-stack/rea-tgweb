@@ -782,6 +782,7 @@ function virtualOptionsFor(
   videoTitle: string;
   configName: string;
   fillWaiting?: boolean;
+  onWaitingEnded: () => void;
   onEnded: (reason: 'video-end' | 'max-duration') => void;
 } {
   return {
@@ -789,6 +790,7 @@ function virtualOptionsFor(
       ? {
           waitingSeconds: config.waitingSeconds,
           waitingMessage: config.waitingMessage,
+          chatWaitingEnabled: config.chatWaitingEnabled,
           blurEnabled: config.blurEnabled,
           blurIntensity: config.blurIntensity,
           loopEnabled: config.loopEnabled,
@@ -799,6 +801,14 @@ function virtualOptionsFor(
     videoTitle,
     configName,
     ...(fillWaiting ? { fillWaiting: true } : {}),
+    // Tela de espera com chat: a câmera fica desligada durante a espera e o
+    // vídeo é publicado no videochat quando a contagem termina.
+    onWaitingEnded: () => {
+      const group = groupCallsController.groupCall;
+      if (group && !group.isSharingVideo) {
+        void group.startVideoSharing().catch(() => {});
+      }
+    },
     onEnded: endVideoCall,
   };
 }
@@ -2057,8 +2067,12 @@ async function startNativeVideoChat(): Promise<void> {
     );
     state.callVirtualName = video.title;
     virtualCallSeen = false;
+    // Tela de espera com chat: entra com a câmera desligada (joinVideo false) e
+    // só liga o vídeo quando a espera termina (onWaitingEnded → startVideoSharing).
+    const chatWait =
+      Boolean(config?.chatWaitingEnabled) && (config?.waitingSeconds ?? 0) > 0;
     try {
-      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true });
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: !chatWait });
     } catch (error) {
       stopVirtualCamera();
       state.callVirtualName = null;
