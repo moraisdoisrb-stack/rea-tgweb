@@ -106,6 +106,8 @@ type PanelState = {
   callVirtualConfigId: string;
   callBusy: boolean;
   callVirtualName: string | null;
+  /** "Sem vídeo": videochat com temporizador + tela de chat; termina ao fim da espera. */
+  semVideo: { configName: string; endAt: number } | null;
 };
 
 const state: PanelState = {
@@ -150,6 +152,7 @@ const state: PanelState = {
   callVirtualConfigId: '',
   callBusy: false,
   callVirtualName: null,
+  semVideo: null,
 };
 
 const CURRENCIES = ['USD', 'MXN', 'COP', 'BRL', 'EUR', 'ARS', 'CLP', 'PEN'];
@@ -722,8 +725,14 @@ function selectedLiveVideo(): {
   const videos = data?.videos ?? [];
   const configs = data?.configs ?? [];
   const config = configs.find((item) => item.id === state.liveConfigId) ?? configs[0] ?? null;
-  const mediaId = state.liveMediaId || config?.mediaId || videos[0]?.id || '';
-  const video = videos.find((item) => item.id === mediaId) ?? videos[0] ?? null;
+  // Configuração "Sem vídeo": não há mídia; só temporizador + tela de chat.
+  const semVideo = Boolean(
+    config && !config.mediaId && config.chatWaitingEnabled && config.waitingSeconds > 0,
+  );
+  const mediaId = semVideo
+    ? ''
+    : state.liveMediaId || config?.mediaId || videos[0]?.id || '';
+  const video = semVideo ? null : (videos.find((item) => item.id === mediaId) ?? videos[0] ?? null);
   return { data, videos, configs, config, video };
 }
 
@@ -801,12 +810,14 @@ function virtualOptionsFor(
     videoTitle,
     configName,
     ...(fillWaiting ? { fillWaiting: true } : {}),
-    // Tela de espera com chat: a câmera fica desligada durante a espera e o
-    // vídeo é publicado no videochat quando a contagem termina.
+    // Tela de espera com chat: o sender/SFU source já existem (joinVideo:true),
+    // então basta reativar o participant.video sem renegociar o SFU.
     onWaitingEnded: () => {
       const group = groupCallsController.groupCall;
-      if (group && !group.isSharingVideo) {
-        void group.startVideoSharing().catch(() => {});
+      if (group) {
+        void group
+          .editParticipant(group.participant, { videoStopped: false, videoPaused: false })
+          .catch(() => {});
       }
     },
     onEnded: endVideoCall,
@@ -853,10 +864,33 @@ function virtualStatusCard(): string {
   return inner ? `<div class="rea-virtual-card">${inner}</div>` : '';
 }
 
+/** Card do "Sem vídeo": videochat com temporizador + tela de chat; termina no fim da espera. */
+function semVideoStatusCard(): string {
+  const sv = state.semVideo;
+  if (!sv) return '';
+  const remain = Math.max(0, Math.ceil((sv.endAt - Date.now()) / 1000));
+  const metrics = [sv.configName ? chip(sv.configName) : '', chip(`faltam ${formatWait(remain)}`)].join('');
+  return `
+    <div class="rea-virtual-card rea-semvideo-card">
+      <div class="rea-toggle-row">
+        <div class="rea-toggle-text">
+          <strong>Sem vídeo · ${esc(sv.configName)}</strong>
+          <span>Videochat sem faixa de vídeo; a chamada termina quando a espera acaba.</span>
+        </div>
+        <span class="rea-badge">${remain > 0 ? 'Em espera' : 'Encerrando…'}</span>
+      </div>
+      <div class="rea-chips" style="margin-top:10px">${metrics}</div>
+      <div class="rea-actions" style="margin-top:10px">
+        <button type="button" class="rea-btn" style="flex:1" data-action="virtual:endcall">Encerrar chamada</button>
+      </div>
+    </div>`;
+}
+
 function endActiveCallFromPanel(): void {
   void hangUpActiveCall().finally(() => {
     stopVirtualCamera();
     state.callVirtualName = null;
+    state.semVideo = null;
     virtualCallSeen = false;
     if (state.peerIsUser === false) state.liveNotice = 'Chamada encerrada.';
     else state.notice = 'Chamada encerrada.';
@@ -916,18 +950,25 @@ function renderTelegramChatSection(): string {
         : !videos.length
           ? '<p class="rea-error">Nenhum vídeo na biblioteca do CRM. Envie o vídeo em Mídia → Vídeo no Nexo.</p>'
           : '';
-  const module2Ready = Boolean(hasSession && data && video);
-  const module2Caption = isChannel
-    ? `Entra no videochat do canal com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`
-    : `Entra no videochat de ${esc(name)} com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`;
+  const semVideoConfig = Boolean(
+    config && !config.mediaId && config.chatWaitingEnabled && config.waitingSeconds > 0,
+  );
+  const module2Ready = Boolean(hasSession && data && (video || semVideoConfig));
+  const module2Caption = semVideoConfig
+    ? isChannel
+      ? `Entra no videochat do canal sem publicar vídeo: só o temporizador e a tela de chat; quando a espera acaba, a chamada termina.`
+      : `Entra no videochat de ${esc(name)} sem publicar vídeo: só o temporizador e a tela de chat; quando a espera acaba, a chamada termina.`
+    : isChannel
+      ? `Entra no videochat do canal com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`
+      : `Entra no videochat de ${esc(name)} com o vídeo escolhido no lugar da sua câmera e o áudio do vídeo na chamada; participantes, mute e saída ficam no painel nativo do Telegram.`;
 
-  const module2Active = Boolean(getVirtualCameraStatus());
+  const module2Active = Boolean(getVirtualCameraStatus() || state.semVideo);
   const module2 = `
     <button type="button" class="rea-btn is-primary is-block" data-action="native:videochat" ${module2Ready && !state.liveBusy && !module2Active ? '' : 'disabled'}>
-      ${state.liveBusy ? 'Preparando…' : module2Active ? 'Videochat em andamento' : 'Módulo 2 · Abrir videochat com vídeo gravado'}
+      ${state.liveBusy ? 'Preparando…' : module2Active ? 'Videochat em andamento' : semVideoConfig ? 'Sem vídeo · Abrir videochat com temporizador' : 'Módulo 2 · Abrir videochat com vídeo gravado'}
     </button>
     <p class="rea-empty">${module2Caption}</p>
-    ${virtualStatusCard()}`;
+    <div data-live-module2>${virtualStatusCard()}${semVideoStatusCard()}</div>`;
 
   const targetLabel = isChannel ? 'canal' : 'grupo';
   const module1Extra = !data
@@ -2047,7 +2088,11 @@ async function startNativeVideoChat(): Promise<void> {
   if (state.liveBusy) return;
   if (!state.live && !state.liveLoading) await loadLive(true);
   const { video, config } = selectedLiveVideo();
-  if (!video) {
+  // Configuração "Sem vídeo": só temporizador + tela de chat; sem câmera virtual.
+  const semVideo = Boolean(
+    config && !config.mediaId && config.chatWaitingEnabled && config.waitingSeconds > 0,
+  );
+  if (!video && !semVideo) {
     state.liveError = state.live
       ? 'Escolha o vídeo salvo que vai ao ar no videochat.'
       : 'Não foi possível carregar os vídeos do CRM.';
@@ -2060,28 +2105,47 @@ async function startNativeVideoChat(): Promise<void> {
   state.liveNotice = null;
   render();
   try {
-    const url = await reaMediaUrl(video.id);
+    if (semVideo) {
+      // Entra sem vídeo nenhum; a chamada termina quando a espera acaba.
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: false });
+      state.semVideo = {
+        configName: config!.name,
+        endAt: Date.now() + (config!.waitingSeconds ?? 0) * 1000,
+      };
+      virtualCallSeen = false;
+      state.liveNotice = `Sem vídeo · videochat aberto em ${name} com a tela de espera; a chamada termina em ${formatWait(config!.waitingSeconds)}.`;
+      return;
+    }
+    const url = await reaMediaUrl(video!.id);
     await startVirtualCamera(
       url,
-      virtualOptionsFor(config, video.title, config?.name ?? 'Sem configuração', true),
+      virtualOptionsFor(config, video!.title, config?.name ?? 'Sem configuração', true),
     );
-    state.callVirtualName = video.title;
+    state.callVirtualName = video!.title;
     virtualCallSeen = false;
-    // Tela de espera com chat: entra com a câmera desligada (joinVideo false) e
-    // só liga o vídeo quando a espera termina (onWaitingEnded → startVideoSharing).
+    // Tela de espera com chat: entra com o sender de vídeo no join (joinVideo:true
+    // cria o source no SFU) e publica o vídeo como parado durante a espera, para o
+    // remoto ver avatar/nada. No fim da espera, onWaitingEnded reativa o vídeo.
     const chatWait =
       Boolean(config?.chatWaitingEnabled) && (config?.waitingSeconds ?? 0) > 0;
     try {
-      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: !chatWait });
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true });
+      if (chatWait) {
+        const group = groupCallsController.groupCall;
+        if (group) {
+          await group.editParticipant(group.participant, { videoStopped: true }).catch(() => {});
+        }
+      }
     } catch (error) {
       stopVirtualCamera();
       state.callVirtualName = null;
       throw error;
     }
-    state.liveNotice = `Módulo 2 · Videochat aberto em ${name} com "${video.title}" no lugar da câmera.`;
+    state.liveNotice = `Módulo 2 · Videochat aberto em ${name} com "${video!.title}" no lugar da câmera.`;
   } catch (error) {
     stopVirtualCamera();
     state.callVirtualName = null;
+    state.semVideo = null;
     state.liveError =
       error instanceof Error ? error.message : 'Falha ao abrir o videochat do Telegram';
   } finally {
@@ -2474,9 +2538,7 @@ export function mountPanel(): void {
     }
     if (!getVirtualCameraStatus()) {
       virtualCallSeen = false;
-      return;
-    }
-    if (activeCallExists()) {
+    } else if (activeCallExists()) {
       virtualCallSeen = true;
     } else if (virtualCallSeen) {
       virtualCallSeen = false;
@@ -2487,9 +2549,38 @@ export function mountPanel(): void {
       render();
       return;
     }
+    // "Sem vídeo": encerra a chamada quando a espera acaba.
+    if (state.semVideo) {
+      if (Date.now() >= state.semVideo.endAt) {
+        const label = `Sem vídeo · "${state.semVideo.configName}"`;
+        void hangUpActiveCall().finally(() => {
+          state.semVideo = null;
+          state.callVirtualName = null;
+          virtualCallSeen = false;
+          if (state.peerIsUser === false) state.liveNotice = `${label}: chamada encerrada.`;
+          else state.notice = `${label}: chamada encerrada.`;
+          render();
+        });
+        return;
+      }
+    }
     if (state.open && state.tab === 'live') {
-      const card = panel?.querySelector('.rea-virtual-card');
-      if (card) card.innerHTML = virtualStatusCardInner();
+      const host = panel?.querySelector('[data-live-module2]');
+      if (host) {
+        if (getVirtualCameraStatus()) {
+          const card = host.querySelector('.rea-virtual-card');
+          if (card) card.innerHTML = virtualStatusCardInner();
+        }
+        const svCard = host.querySelector('.rea-semvideo-card');
+        const svHtml = semVideoStatusCard();
+        if (state.semVideo && svCard) {
+          svCard.outerHTML = svHtml;
+        } else if (state.semVideo && !svCard) {
+          host.insertAdjacentHTML('beforeend', svHtml);
+        } else if (!state.semVideo && svCard) {
+          svCard.remove();
+        }
+      }
     }
   }, 1_000);
 }
