@@ -2113,7 +2113,7 @@ async function startNativeVideoChat(): Promise<void> {
   try {
     if (semVideo) {
       // Entra sem vídeo nenhum; a chamada termina quando a espera acaba.
-      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: false });
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: false, joinAsSelf: true });
       state.semVideo = {
         configName: config!.name,
         startedAt: Date.now(),
@@ -2136,7 +2136,7 @@ async function startNativeVideoChat(): Promise<void> {
     const chatWait =
       Boolean(config?.chatWaitingEnabled) && (config?.waitingSeconds ?? 0) > 0;
     try {
-      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true });
+      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true, joinAsSelf: true });
       if (chatWait) {
         const group = groupCallsController.groupCall;
         if (group) {

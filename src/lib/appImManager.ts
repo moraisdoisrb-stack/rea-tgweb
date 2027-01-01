@@ -2479,7 +2479,7 @@ export class AppImManager extends EventListenerBase<{
   public joinGroupCall(
     peerId: PeerId,
     groupCallId?: GroupCallId,
-    options?: {joinVideo?: boolean}
+    options?: {joinVideo?: boolean; joinAsSelf?: boolean}
   ): Promise<void> {
     preloadNoiseSuppression();
     // * the account the call is joined on: the tab can switch to another while this waits its turn
@@ -2519,7 +2519,15 @@ export class AppImManager extends EventListenerBase<{
         return;
       }
 
-      const joinAs = await this.chooseJoinAsAndLeaveCurrentCall({account, peerId, hasCall: !!chatFull.call});
+      // * the autonomous flow (videochat salvo no canal) joins as the account that
+      // * owns the channel - the tab's own account - without the "Entrar como…" picker
+      let joinAs: PeerId | undefined;
+      if(options?.joinAsSelf) {
+        joinAs = account.myId;
+        await this.discardCurrentCall(peerId, 'Voice');
+      } else {
+        joinAs = await this.chooseJoinAsAndLeaveCurrentCall({account, peerId, hasCall: !!chatFull.call});
+      }
       if(joinAs === undefined) {
         return;
       }
