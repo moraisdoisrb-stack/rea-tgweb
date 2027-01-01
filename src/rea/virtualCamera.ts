@@ -74,6 +74,8 @@ type CameraSession = {
   startedAt: number;
   ended: boolean;
   rafId: number;
+  /** Chave do último frame desenhado; evita redesenhar um frame congelado. */
+  lastDrawKey: string;
 };
 
 let session: CameraSession | null = null;
@@ -87,6 +89,8 @@ let session: CameraSession | null = null;
  */
 let mixerDestination: MediaStreamAudioDestinationNode | null = null;
 let mixerMicSource: MediaStreamAudioSourceNode | null = null;
+let mixerVideoSource: MediaStreamAudioSourceNode | null = null;
+let mixerVideoTrackId: string | null = null;
 
 function mixVirtualAudio(micStream: MediaStream | null): MediaStreamTrack | null {
   const camera = session;
@@ -95,10 +99,23 @@ function mixVirtualAudio(micStream: MediaStream | null): MediaStreamTrack | null
   const context = camera.audioContext;
   if (!context) return null;
   try {
+    // A faixa de áudio do vídeo pode ser recapturada/recriada entre chamadas;
+    // reconecta se ela mudou ou parou, para o áudio não sumir até mexer no mic.
     if (!mixerDestination) {
       mixerDestination = context.createMediaStreamDestination();
-      context.createMediaStreamSource(camera.audioStream!).connect(mixerDestination);
       void context.resume().catch(() => {});
+    }
+    if (mixerVideoSource) {
+      if (mixerVideoTrackId !== videoAudio.id || videoAudio.readyState === 'ended') {
+        mixerVideoSource.disconnect();
+        mixerVideoSource = null;
+        mixerVideoTrackId = null;
+      }
+    }
+    if (!mixerVideoSource) {
+      mixerVideoSource = context.createMediaStreamSource(new MediaStream([videoAudio]));
+      mixerVideoSource.connect(mixerDestination);
+      mixerVideoTrackId = videoAudio.id;
     }
     // Troca o microfone desta chamada sem vazar o anterior.
     if (mixerMicSource) {
@@ -133,6 +150,8 @@ function stopSession(s: CameraSession): void {
   if (s === session) {
     mixerDestination = null;
     mixerMicSource = null;
+    mixerVideoSource = null;
+    mixerVideoTrackId = null;
   }
 }
 
@@ -346,6 +365,7 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     startedAt: performance.now(),
     ended: false,
     rafId: 0,
+    lastDrawKey: '',
   };
   session = s;
 
@@ -377,30 +397,44 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
 
     if (element.readyState >= 2 && element.videoWidth && element.videoHeight) {
       const waitingNow = s.fillWaiting ? now < s.waitingUntil : false;
-      const vw = element.videoWidth;
-      const vh = element.videoHeight;
-      if (s.fillWaiting) {
-        // Grupo: o canvas é 9:16 (720x1280). Na ESPERA o frame desfocado cobre
-        // o canvas todo (cover, blur forte) e preenche a tela retrato do lead;
-        // no VÍDEO o frame entra contido (contain, sem esticar e sem tela
-        // cheia), então não há blur nativo de fundo duplicado atrás.
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        const scale = waitingNow
-          ? Math.max(canvas.width / vw, canvas.height / vh)
-          : Math.min(canvas.width / vw, canvas.height / vh);
-        const dw = vw * scale;
-        const dh = vh * scale;
-        context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
-        context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-        context.filter = 'none';
-      } else {
-        context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
-        context.drawImage(element, 0, 0, canvas.width, canvas.height);
-        context.filter = 'none';
+      // O frame congelado da espera (ou um vídeo pausado) não muda: redesenhar
+      // a cada rAF com blur(394px) em 720x1280 é o que trava o videochat de
+      // grupo. Só desenha quando o estado (espera↔vídeo) ou o quadro muda.
+      const frameTime = Math.floor(element.currentTime * 30);
+      const drawKey = `${waitingNow ? 1 : 0}:${element.paused ? 0 : frameTime}`;
+      if (drawKey !== s.lastDrawKey) {
+        s.lastDrawKey = drawKey;
+        redrawCanvas();
       }
     }
 
     s.rafId = window.requestAnimationFrame(draw);
+  };
+
+  const redrawCanvas = () => {
+    if (element.readyState < 2 || !element.videoWidth || !element.videoHeight) return;
+    const waitingNow = s.fillWaiting ? performance.now() < s.waitingUntil : false;
+    const vw = element.videoWidth;
+    const vh = element.videoHeight;
+    if (s.fillWaiting) {
+      // Grupo: o canvas é 9:16 (720x1280). Na ESPERA o frame desfocado cobre
+      // o canvas todo (cover, blur forte) e preenche a tela retrato do lead;
+      // no VÍDEO o frame entra contido (contain, sem esticar e sem tela
+      // cheia), então não há blur nativo de fundo duplicado atrás.
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      const scale = waitingNow
+        ? Math.max(canvas.width / vw, canvas.height / vh)
+        : Math.min(canvas.width / vw, canvas.height / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
+      context.drawImage(element, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+      context.filter = 'none';
+    } else {
+      context.filter = waitingNow && s.blurEnabled ? `blur(${blurPx}px)` : 'none';
+      context.drawImage(element, 0, 0, canvas.width, canvas.height);
+      context.filter = 'none';
+    }
   };
   s.rafId = window.requestAnimationFrame(draw);
 
