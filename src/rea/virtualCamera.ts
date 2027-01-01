@@ -78,6 +78,49 @@ type CameraSession = {
 
 let session: CameraSession | null = null;
 
+/**
+ * Mixer persistente que soma o microfone da chamada ao áudio do vídeo salvo.
+ * Usa o AudioContext da própria câmera (já resumido pelo gesto que a ligou)
+ * em vez de criar um novo por chamada, que podia nascer suspenso por autoplay
+ * e mandar silêncio. Um único slot de microfone é reconectado a cada chamada,
+ * para não acumular mics de chamadas anteriores.
+ */
+let mixerDestination: MediaStreamAudioDestinationNode | null = null;
+let mixerMicSource: MediaStreamAudioSourceNode | null = null;
+
+function mixVirtualAudio(micStream: MediaStream | null): MediaStreamTrack | null {
+  const camera = session;
+  const videoAudio = camera?.audioStream?.getAudioTracks()[0];
+  if (!camera || !videoAudio) return null;
+  const context = camera.audioContext;
+  if (!context) return null;
+  try {
+    if (!mixerDestination) {
+      mixerDestination = context.createMediaStreamDestination();
+      context.createMediaStreamSource(camera.audioStream!).connect(mixerDestination);
+      void context.resume().catch(() => {});
+    }
+    // Troca o microfone desta chamada sem vazar o anterior.
+    if (mixerMicSource) {
+      mixerMicSource.disconnect();
+      mixerMicSource = null;
+    }
+    if (micStream && micStream.getAudioTracks().length) {
+      mixerMicSource = context.createMediaStreamSource(micStream);
+      mixerMicSource.connect(mixerDestination);
+    }
+    const [mixed] = mixerDestination.stream.getAudioTracks();
+    return mixed ? mixed.clone() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Soma o microfone à faixa do vídeo salvo e devolve o áudio misturado. */
+export function mixVirtualAudioInto(micStream: MediaStream | null): MediaStreamTrack | null {
+  return mixVirtualAudio(micStream);
+}
+
 function stopSession(s: CameraSession): void {
   if (s.rafId) window.cancelAnimationFrame(s.rafId);
   s.stream.getTracks().forEach((track) => track.stop());
@@ -86,6 +129,11 @@ function stopSession(s: CameraSession): void {
   s.video.pause();
   s.video.removeAttribute('src');
   s.video.load();
+  // Os nós do mixer apontam para este contexto; invalida-os junto.
+  if (s === session) {
+    mixerDestination = null;
+    mixerMicSource = null;
+  }
 }
 
 export function isVirtualCameraActive(): boolean {

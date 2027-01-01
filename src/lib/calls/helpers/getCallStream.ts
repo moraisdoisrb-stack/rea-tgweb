@@ -4,7 +4,7 @@ import getStream from '@lib/calls/helpers/getStream';
 import stopTrack from '@lib/calls/helpers/stopTrack';
 import denoiseMicrophone, {RnnoiseLoadingError, shouldUseRnnoise} from '@lib/calls/noiseSuppression/noiseSuppression';
 import {logger} from '@lib/logger';
-import {getVirtualAudioTrack} from '../../../rea/virtualCamera';
+import {mixVirtualAudioInto} from '../../../rea/virtualCamera';
 
 const log = logger('getCallStream');
 // A group call takes its microphone only once it has joined.
@@ -34,49 +34,14 @@ async function upgradeWhenLoaded(track: MediaStreamTrack, loaded: Promise<unknow
 /**
  * Soma o áudio do vídeo salvo (câmera virtual) à faixa que a chamada envia.
  * Fica depois do RNNoise de propósito: o modelo é de voz e trataria a música
- * e a fala do vídeo como ruído.
+ * e a fala do vídeo como ruído. O mixer usa o AudioContext da própria câmera
+ * (já resumido), então o áudio do vídeo chega ao lead em grupo e DM.
  */
 async function withVirtualCameraAudio(stream: MediaStream): Promise<MediaStream> {
   if(!stream.getAudioTracks().length) return stream;
-  const videoAudio = getVirtualAudioTrack();
-  if(!videoAudio) return stream;
-
-  try {
-    const Ctor = window.AudioContext ?? (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-    if(!Ctor) {
-      videoAudio.stop();
-      return stream;
-    }
-    const context = new Ctor();
-    const destination = context.createMediaStreamDestination();
-    context.createMediaStreamSource(stream).connect(destination);
-    context.createMediaStreamSource(new MediaStream([videoAudio])).connect(destination);
-    await context.resume().catch(() => {});
-    const [mixed] = destination.stream.getAudioTracks();
-    if(!mixed) {
-      videoAudio.stop();
-      void context.close().catch(() => {});
-      return stream;
-    }
-    // Fechar o contexto junto com a faixa evita deixar o áudio vivo depois
-    // que a chamada termina. O clone do áudio do vídeo também termina quando
-    // a câmera virtual é desligada (fim da chamada pelo painel).
-    let cleaned = false;
-    const cleanup = () => {
-      if(cleaned) return;
-      cleaned = true;
-      videoAudio.stop();
-      stream.getAudioTracks().forEach((track) => stopTrack(track));
-      void context.close().catch(() => {});
-    };
-    mixed.addEventListener('ended', cleanup);
-    videoAudio.addEventListener('ended', cleanup);
-    return new MediaStream([mixed, ...stream.getVideoTracks()]);
-  } catch(err) {
-    log.warn('mixing the saved video audio failed', err);
-    videoAudio.stop();
-    return stream;
-  }
+  const mixed = mixVirtualAudioInto(stream);
+  if(!mixed) return stream;
+  return new MediaStream([mixed, ...stream.getVideoTracks()]);
 }
 
 /**
