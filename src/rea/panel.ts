@@ -107,7 +107,7 @@ type PanelState = {
   callBusy: boolean;
   callVirtualName: string | null;
   /** "Sem vídeo": videochat com temporizador + tela de chat; termina ao fim da espera. */
-  semVideo: { configName: string; endAt: number } | null;
+  semVideo: { configName: string; startedAt: number; endAt: number } | null;
 };
 
 const state: PanelState = {
@@ -868,7 +868,9 @@ function virtualStatusCard(): string {
 function semVideoStatusCard(): string {
   const sv = state.semVideo;
   if (!sv) return '';
+  const total = Math.max(1, Math.ceil((sv.endAt - sv.startedAt) / 1000));
   const remain = Math.max(0, Math.ceil((sv.endAt - Date.now()) / 1000));
+  const percent = Math.min(100, ((total - remain) / total) * 100);
   const metrics = [sv.configName ? chip(sv.configName) : '', chip(`faltam ${formatWait(remain)}`)].join('');
   return `
     <div class="rea-virtual-card rea-semvideo-card">
@@ -880,6 +882,10 @@ function semVideoStatusCard(): string {
         <span class="rea-badge">${remain > 0 ? 'Em espera' : 'Encerrando…'}</span>
       </div>
       <div class="rea-chips" style="margin-top:10px">${metrics}</div>
+      ${progressHtml(
+        { waiting: true, timerSeconds: remain, duration: null, percent, phase: null },
+        ' style="margin-top:10px"',
+      )}
       <div class="rea-actions" style="margin-top:10px">
         <button type="button" class="rea-btn" style="flex:1" data-action="virtual:endcall">Encerrar chamada</button>
       </div>
@@ -2110,6 +2116,7 @@ async function startNativeVideoChat(): Promise<void> {
       await appImManager.joinGroupCall(peerId, undefined, { joinVideo: false });
       state.semVideo = {
         configName: config!.name,
+        startedAt: Date.now(),
         endAt: Date.now() + (config!.waitingSeconds ?? 0) * 1000,
       };
       virtualCallSeen = false;
