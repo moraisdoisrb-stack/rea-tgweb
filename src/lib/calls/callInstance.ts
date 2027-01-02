@@ -21,7 +21,6 @@ import apiManagerProxy from '@lib/apiManagerProxy';
 import CallInstanceBase from '@lib/calls/callInstanceBase';
 import getAudioConstraints from '@lib/calls/helpers/getAudioConstraints';
 import getStream from '@lib/calls/helpers/getStream';
-import {isVirtualCameraActive} from '../../rea/virtualCamera';
 import shouldMirrorVideoTrack from '@lib/calls/helpers/shouldMirrorVideoTrack';
 import callsController from '@lib/calls/callsController';
 import CALL_STATE from '@lib/calls/callState';
@@ -1697,12 +1696,8 @@ export default class CallInstance extends CallInstanceBase<{
     // a video section in the first offer as not negotiated and keeps the call
     // "Connecting...". The caller's camera is therefore added right after the
     // first answer (applyRemoteNegotiation), in a fresh offer.
-    // Exceção: câmera virtual do painel — a faixa já é um vídeo salvo renderizado
-    // num canvas (pronta antes da chamada), então entra logo na primeira oferta,
-    // rápido como antes, sem esperar o setup.
-    const useVirtualCamera = isVirtualCameraActive();
-    this.deferOutgoingVideo = isOutgoing && shouldStartVideo && !useVirtualCamera;
-    if(shouldStartVideo && (!isOutgoing || useVirtualCamera)) {
+    this.deferOutgoingVideo = isOutgoing && shouldStartVideo;
+    if(shouldStartVideo && !isOutgoing) {
       await this.toggleStream('video', true);
     }
 
