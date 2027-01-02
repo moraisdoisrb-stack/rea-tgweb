@@ -2149,9 +2149,16 @@ async function startNativeVideoChat(): Promise<void> {
         joinAsSelf: true,
         muted: chatWait,
       });
-      if (chatWait) {
-        const group = groupCallsController.groupCall;
-        if (group) {
+      // O som do vídeo sai pela conta do canal: garantimos que a conta está
+      // desmutada no SFU assim que entra, em TODAS as modalidades com vídeo —
+      // não só na "tela de espera com chat" (que se desmuta em onWaitingEnded).
+      // Sem isto, "tela de espera + vídeo" ficava mutada e sem som do vídeo.
+      const group = groupCallsController.groupCall;
+      if (group) {
+        await group
+          .changeUserMuted(NULL_PEER_ID, false)
+          .catch(() => {});
+        if (chatWait) {
           await group.editParticipant(group.participant, { videoStopped: true }).catch(() => {});
         }
       }

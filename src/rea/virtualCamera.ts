@@ -308,7 +308,9 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
     canvas.width = even(720);
     canvas.height = even(1280);
   } else {
-    const scale = Math.min(1, 1280 / Math.max(width, height));
+    // DM/live: sobe até 1080p (1920 de largura) para o vídeo salvo chegar com
+    // a qualidade real ao lead, sem o teto antigo de 720p.
+    const scale = Math.min(1, 1920 / Math.max(width, height));
     canvas.width = even(width * scale);
     canvas.height = even(height * scale);
   }
