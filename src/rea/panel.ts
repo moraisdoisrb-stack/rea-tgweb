@@ -33,6 +33,7 @@ import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
 import callsController from '@lib/calls/callsController';
 import groupCallsController from '@lib/calls/groupCallsController';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
+import {NULL_PEER_ID} from '@appManagers/constants';
 import {
   getVirtualCameraStatus,
   startVirtualCamera,
@@ -811,13 +812,16 @@ function virtualOptionsFor(
     configName,
     ...(fillWaiting ? { fillWaiting: true } : {}),
     // Tela de espera com chat: o sender/SFU source já existem (joinVideo:true),
-    // então basta reativar o participant.video sem renegociar o SFU.
+    // então basta reativar o participant.video sem renegociar o SFU. A conta
+    // entra mutada (join muted) e se desmuta sozinha aqui, quando o vídeo entra,
+    // para o som do vídeo sair através da conta desmutada conectada a ele.
     onWaitingEnded: () => {
       const group = groupCallsController.groupCall;
       if (group) {
         void group
           .editParticipant(group.participant, { videoStopped: false, videoPaused: false })
           .catch(() => {});
+        void group.changeUserMuted(NULL_PEER_ID, false).catch(() => {});
       }
     },
     onEnded: endVideoCall,
@@ -2136,7 +2140,15 @@ async function startNativeVideoChat(): Promise<void> {
     const chatWait =
       Boolean(config?.chatWaitingEnabled) && (config?.waitingSeconds ?? 0) > 0;
     try {
-      await appImManager.joinGroupCall(peerId, undefined, { joinVideo: true, joinAsSelf: true });
+      // O som do vídeo sai através da conta do canal: sem tela de espera com chat,
+      // a conta já entra DESMUTADA para o áudio do vídeo chegar desde o início.
+      // Com "tela de espera com chat" a conta entra mutada (silêncio durante a
+      // espera) e se desmuta sozinha em onWaitingEnded, quando o vídeo entra.
+      await appImManager.joinGroupCall(peerId, undefined, {
+        joinVideo: true,
+        joinAsSelf: true,
+        muted: chatWait,
+      });
       if (chatWait) {
         const group = groupCallsController.groupCall;
         if (group) {

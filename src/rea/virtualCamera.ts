@@ -261,10 +261,11 @@ export async function startVirtualCamera(url: string, options: VirtualCameraOpti
   const blurEnabled = Boolean(config.blurEnabled) && waitingSeconds > 0;
   // No videochat em grupo a censura é mais forte (tela toda + blur maior).
   const fillWaiting = Boolean(options.fillWaiting);
-  const blurIntensity = Math.min(
-    fillWaiting ? 700 : 30,
-    Math.max(2, Math.round(config.blurIntensity ?? (fillWaiting ? 640 : 15))),
-  );
+  // Censura de 87% em TODA capa da tela de espera: o valor percentual vira o
+  // pixel de blur mais forte (87% do teto daquele ramo), independente do valor
+  // pequeno (2–30) que a configuração do CRM guarda como intensidade relativa.
+  const maxBlur = fillWaiting ? 700 : 48;
+  const blurIntensity = Math.min(maxBlur, Math.max(2, Math.round(0.87 * maxBlur)));
 
   const element = document.createElement('video');
   element.muted = true;
